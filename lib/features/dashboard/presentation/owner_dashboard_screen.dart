@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/app_colors.dart';
+import '../../../core/widgets/motion/animated_dialog.dart';
+import '../../../core/widgets/motion/shimmer_skeleton.dart';
+import '../../../core/widgets/motion/staggered_entrance.dart';
 import '../../../core/widgets/offline_sync_banner.dart';
 import '../../auth/presentation/controllers/auth_controller.dart';
 import '../../cut_optimization/data/cut_plan_repository.dart';
@@ -12,6 +15,12 @@ import '../../orders/domain/order_model.dart';
 import '../../projects/data/projects_repository.dart';
 import '../../projects/domain/models/project.dart';
 import '../../rules/data/rules_repository.dart';
+import 'widgets/dashboard_header.dart';
+import 'widgets/dashboard_workflow_guide.dart';
+import 'widgets/dashboard_workspace_tabs.dart';
+import 'widgets/project_overview_card.dart';
+import 'widgets/supply_hub_tab.dart';
+import 'widgets/workshop_tools_tab.dart';
 
 class OwnerDashboardScreen extends ConsumerStatefulWidget {
   const OwnerDashboardScreen({super.key});
@@ -22,13 +31,35 @@ class OwnerDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
-  int _selectedTabIndex = 0; // 0: المشاريع, 1: التوريد والموردين, 2: أدوات الورشة
+  int _selectedTabIndex = 0; // 0: المشاريع, 1: التوريد, 2: الأدوات, 3: الفضلات
   String _searchQuery = '';
+  bool? _guideExpandedOverride;
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(int index) {
+    if (_selectedTabIndex != index) {
+      setState(() => _selectedTabIndex = index);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isMobileLayout = screenWidth < 700;
 
     final currentUser = ref.watch(currentUserProvider).value;
     final ownerUid = currentUser?.uid ?? '';
@@ -69,14 +100,17 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
         .where((o) => o.status == OrderStatus.quoted)
         .length;
 
+    // Auto-expand workflow guide when a workshop has no projects yet;
+    // once projects exist, collapse by default unless toggled open by the user.
+    final isGuideExpanded =
+        _guideExpandedOverride ??
+        (!projectsAsync.isLoading && projectsList.isEmpty);
+
     return Scaffold(
       backgroundColor: isDark
           ? AppColors.darkBackground
           : AppColors.lightBackground,
-      appBar: _buildCompactUnifiedHeader(
-        context: context,
-        theme: theme,
-        isDark: isDark,
+      appBar: DashboardHeader(
         activeWorkshop: activeWorkshop,
         activeWorkshopId: activeWorkshopId,
         workshops: workshops,
@@ -84,60 +118,95 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
         totalUnits: totalUnits,
         activeClients: activeClients,
         ownerName: currentUser?.fullName ?? '',
+        onWorkshopChanged: (newId) => ref
+            .read(activeWorkshopIdProvider.notifier)
+            .setWorkshopId(newId),
+        onAddWorkshop: () => _showNewWorkshopDialog(context),
+        onOpenScanner: () => context.push('/scanner'),
+        onOpenRules: () => context.push(
+          '/dashboard/owner/rules?workshopId=$activeWorkshopId',
+        ),
+        onSignOut: () => OfflineLogoutGuard.confirmAndSignOut(context),
+        onKpiProjectsTap: () => _selectTab(0),
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Top Segmented Workspace Tabs + Quick Pill Dock (No vertical stacking!)
-          _buildWorkspaceNavAndQuickDock(
-            context: context,
-            isDark: isDark,
-            activeWorkshopId: activeWorkshopId,
+          // Workspace Navigation Bar (Tabs on Tablet/Desktop, Action Header on Mobile)
+          DashboardWorkspaceBar(
+            selectedIndex: _selectedTabIndex,
+            isMobileLayout: isMobileLayout,
             projectsCount: projectsList.length,
             ordersCount: ordersList.length,
             quotedOrdersCount: quotedOrdersCount,
             availableRemnantsCount: availableRemnantsCount,
+            isGuideExpanded: isGuideExpanded,
+            onTabSelected: _selectTab,
+            onCreateProject: () =>
+                _showNewProjectDialog(context, activeWorkshopId),
+            onToggleGuide: () =>
+                setState(() => _guideExpandedOverride = !isGuideExpanded),
           ),
 
-          // Main Workspace View (Switches cleanly in-place by tab)
+          // Main Workspace Viewport with Smooth Fade + Slide Transitions
           Expanded(
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1280),
-                child: IndexedStack(
-                  index: _selectedTabIndex,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Tab 0: المشاريع والقياسات (Compact Grid View)
-                    _buildProjectsTabWorkspace(
-                      context: context,
-                      projectsAsync: projectsAsync,
-                      activeWorkshopId: activeWorkshopId,
-                      isDark: isDark,
-                      totalUnits: totalUnits,
-                      activeClients: activeClients,
-                    ),
-
-                    // Tab 1: التوريد والموردين (Side-by-Side Procurement Hub)
-                    _buildSupplyAndSuppliersTabWorkspace(
-                      context: context,
-                      ordersAsync: ordersAsync,
-                      activeWorkshopId: activeWorkshopId,
-                      isDark: isDark,
-                    ),
-
-                    // Tab 2: أدوات وإعدادات الورشة (2x2 Tools Grid + Branches)
-                    _buildWorkshopToolsTabWorkspace(
-                      context: context,
-                      activeWorkshop: activeWorkshop,
-                      activeWorkshopId: activeWorkshopId,
-                      workshops: workshops,
-                      isDark: isDark,
-                    ),
-
-                    // Tab 3: مخزن الفضلات
-                    RemnantsScreen(
-                      workshopId: activeWorkshopId,
-                      embedded: true,
+                    if (_selectedTabIndex == 0 && isGuideExpanded)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                        child: DashboardWorkflowGuide(
+                          isExpanded: isGuideExpanded,
+                          hasProjects: projectsList.isNotEmpty,
+                          onToggle: () => setState(
+                            () => _guideExpandedOverride = !isGuideExpanded,
+                          ),
+                          onCreateProject: () =>
+                              _showNewProjectDialog(context, activeWorkshopId),
+                          onGoToProjects: () => _selectTab(0),
+                          onGoToSupply: () => _selectTab(1),
+                          onGoToRemnants: () => _selectTab(3),
+                        ),
+                      ),
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 220),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeInCubic,
+                        transitionBuilder: (child, animation) {
+                          final slide = Tween<Offset>(
+                            begin: const Offset(0, 0.02),
+                            end: Offset.zero,
+                          ).animate(animation);
+                          return FadeTransition(
+                            opacity: animation,
+                            child: SlideTransition(
+                              position: slide,
+                              child: child,
+                            ),
+                          );
+                        },
+                        child: KeyedSubtree(
+                          key: ValueKey('owner_tab_$_selectedTabIndex'),
+                          child: _buildActiveTabBody(
+                            context: context,
+                            isDark: isDark,
+                            activeWorkshopId: activeWorkshopId,
+                            workshopsCount: workshops.length,
+                            projectsAsync: projectsAsync,
+                            ordersList: ordersList,
+                            availableRemnantsCount: availableRemnantsCount,
+                            totalUnits: totalUnits,
+                            activeClients: activeClients,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -145,621 +214,80 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
             ),
           ),
 
-          // Slim Technical Status Footer Bar
-          _buildCompactStatusBar(
-            activeWorkshop: activeWorkshop,
-            workshopsCount: workshops.length,
-            isDark: isDark,
-          ),
+          // Slim Technical Status Footer Bar (tablet/desktop only to maximize mobile space)
+          if (!isMobileLayout)
+            _buildCompactStatusBar(
+              activeWorkshop: activeWorkshop,
+              workshopsCount: workshops.length,
+              isDark: isDark,
+            ),
         ],
       ),
+      bottomNavigationBar: isMobileLayout
+          ? DashboardMobileBottomNav(
+              selectedIndex: _selectedTabIndex,
+              quotedOrdersCount: quotedOrdersCount,
+              availableRemnantsCount: availableRemnantsCount,
+              onTabSelected: _selectTab,
+            )
+          : null,
     );
   }
 
-  /// 1. Unified Compact Header + Inline KPI Strip (<= 68px)
-  PreferredSizeWidget _buildCompactUnifiedHeader({
+  Widget _buildActiveTabBody({
     required BuildContext context,
-    required ThemeData theme,
     required bool isDark,
-    required WorkshopInfo activeWorkshop,
     required String activeWorkshopId,
-    required List<WorkshopInfo> workshops,
-    required int projectsCount,
+    required int workshopsCount,
+    required AsyncValue<List<Project>> projectsAsync,
+    required List<OrderModel> ordersList,
+    required int availableRemnantsCount,
     required int totalUnits,
     required int activeClients,
-    required String ownerName,
   }) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final showInlineKpis = screenWidth >= 820;
-
-    return PreferredSize(
-      preferredSize: const Size.fromHeight(64),
-      child: Container(
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-          border: Border(
-            bottom: BorderSide(
-              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-            ),
+    switch (_selectedTabIndex) {
+      case 0:
+        return _buildProjectsTabWorkspace(
+          context: context,
+          projectsAsync: projectsAsync,
+          activeWorkshopId: activeWorkshopId,
+          isDark: isDark,
+          totalUnits: totalUnits,
+          activeClients: activeClients,
+        );
+      case 1:
+        return SupplyHubTab(
+          orders: ordersList,
+          onOpenOrders: () => context.push(
+            '/dashboard/owner/orders?workshopId=$activeWorkshopId',
           ),
-        ),
-        child: SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            child: Row(
-              children: [
-                // Right (RTL start): Brand + Workshop Switcher
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.amberPrimary.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: AppColors.amberPrimary.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.straighten_rounded,
-                    color: AppColors.amberLight,
-                    size: 20,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Row(
-                    children: [
-                      const Text(
-                        'مِقْيَاس',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
-                          color: AppColors.amberLight,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? AppColors.darkCard
-                                : AppColors.lightCard,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isDark
-                                  ? AppColors.darkBorder
-                                  : AppColors.lightBorder,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: const BoxDecoration(
-                                  color: AppColors.success,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Flexible(
-                                child: workshops.length > 1
-                                    ? DropdownButtonHideUnderline(
-                                        child: DropdownButton<String>(
-                                          isDense: true,
-                                          isExpanded: true,
-                                          value: workshops.any(
-                                                (w) =>
-                                                    w.id == activeWorkshopId,
-                                              )
-                                              ? activeWorkshopId
-                                              : workshops.first.id,
-                                          icon: const Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            color: AppColors.amberLight,
-                                            size: 18,
-                                          ),
-                                          dropdownColor: isDark
-                                              ? AppColors.darkCard
-                                              : AppColors.lightSurface,
-                                          items: workshops.map((w) {
-                                            return DropdownMenuItem(
-                                              value: w.id,
-                                              child: Text(
-                                                w.name,
-                                                overflow: TextOverflow.ellipsis,
-                                                maxLines: 1,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                            );
-                                          }).toList(),
-                                          onChanged: (newId) {
-                                            if (newId != null) {
-                                              ref
-                                                  .read(
-                                                    activeWorkshopIdProvider
-                                                        .notifier,
-                                                  )
-                                                  .setWorkshopId(newId);
-                                            }
-                                          },
-                                        ),
-                                      )
-                                    : Text(
-                                        activeWorkshop.name.isNotEmpty
-                                            ? activeWorkshop.name
-                                            : 'لوحة إدارة الورشة',
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                              ),
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () => _showNewWorkshopDialog(context),
-                                borderRadius: BorderRadius.circular(4),
-                                child: const Tooltip(
-                                  message: 'إضافة ورشة جديدة',
-                                  child: Padding(
-                                    padding: EdgeInsets.all(2),
-                                    child: Icon(
-                                      Icons.add_circle_outline_rounded,
-                                      size: 16,
-                                      color: AppColors.amberLight,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Center: 3 Inline KPI Pills side-by-side (on wide screens)
-                if (showInlineKpis) ...[
-                  const Spacer(),
-                  _buildInlineKpiPill(
-                    icon: Icons.folder_copy_outlined,
-                    label: 'المشاريع',
-                    value: '$projectsCount',
-                    color: AppColors.amberLight,
-                    isDark: isDark,
-                  ),
-                  const SizedBox(width: 8),
-                  _buildInlineKpiPill(
-                    icon: Icons.window_rounded,
-                    label: 'وحدات القياس',
-                    value: '$totalUnits',
-                    color: AppColors.glassBlueLight,
-                    isDark: isDark,
-                  ),
-                  const SizedBox(width: 8),
-                  _buildInlineKpiPill(
-                    icon: Icons.people_alt_outlined,
-                    label: 'العملاء',
-                    value: '$activeClients',
-                    color: AppColors.success,
-                    isDark: isDark,
-                  ),
-                  const Spacer(),
-                ] else
-                  const SizedBox(width: 6),
-
-                // Left (RTL end): Direct Hardware Action Buttons
-                _buildTopActionButton(
-                  tooltip: 'ماسح قطع الألمنيوم QR',
-                  icon: Icons.qr_code_scanner_rounded,
-                  label: screenWidth >= 600 ? 'ماسح QR' : null,
-                  color: AppColors.glassBlueLight,
-                  isDark: isDark,
-                  onTap: () => context.push('/scanner'),
-                ),
-                const SizedBox(width: 6),
-                _buildTopActionButton(
-                  tooltip: 'قواعد المنشار (660 سم)',
-                  icon: Icons.tune_rounded,
-                  label: screenWidth >= 600 ? 'القواعد' : null,
-                  color: AppColors.amberLight,
-                  isDark: isDark,
-                  onTap: () => context.push(
-                    '/dashboard/owner/rules?workshopId=$activeWorkshopId',
-                  ),
-                ),
-                if (ownerName.isNotEmpty && screenWidth >= 980) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: isDark ? AppColors.darkCard : AppColors.lightCard,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.engineering_outlined,
-                          size: 15,
-                          color: AppColors.slate400,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          ownerName,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-                const SizedBox(width: 6),
-                IconButton(
-                  tooltip: 'تسجيل الخروج',
-                  visualDensity: VisualDensity.compact,
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppColors.error.withValues(alpha: 0.12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: BorderSide(
-                        color: AppColors.error.withValues(alpha: 0.35),
-                      ),
-                    ),
-                  ),
-                  icon: const Icon(
-                    Icons.logout_rounded,
-                    color: AppColors.error,
-                    size: 18,
-                  ),
-                  onPressed: () => OfflineLogoutGuard.confirmAndSignOut(context),
-                ),
-              ],
-            ),
+          onOpenSuppliers: () => context.push('/dashboard/owner/suppliers'),
+          onOpenOrderDetail: (order) => context.push(
+            '/dashboard/owner/orders/${order.id}?workshopId=$activeWorkshopId',
           ),
-        ),
-      ),
-    );
+          onGoToProjects: () => _selectTab(0),
+        );
+      case 2:
+        return WorkshopToolsTab(
+          availableRemnantsCount: availableRemnantsCount,
+          workshopsCount: workshopsCount,
+          onOpenRules: () => context.push(
+            '/dashboard/owner/rules?workshopId=$activeWorkshopId',
+          ),
+          onOpenRemnants: () => _selectTab(3),
+          onOpenScanner: () => context.push('/scanner'),
+          onAddWorkshop: () => _showNewWorkshopDialog(context),
+        );
+      case 3:
+      default:
+        return RemnantsScreen(
+          workshopId: activeWorkshopId,
+          embedded: true,
+        );
+    }
   }
 
-  Widget _buildInlineKpiPill({
-    required IconData icon,
-    required String label,
-    required String value,
-    required Color color,
-    required bool isDark,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkCard : AppColors.lightCard,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 15, color: color),
-          const SizedBox(width: 6),
-          Text(
-            '$label:',
-            style: TextStyle(
-              fontSize: 12,
-              color: isDark ? AppColors.slate300 : AppColors.slate700,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w900,
-              fontFamily: 'monospace',
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTopActionButton({
-    required String tooltip,
-    required IconData icon,
-    required String? label,
-    required Color color,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(8),
-        onTap: onTap,
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: label != null ? 10 : 8,
-            vertical: 7,
-          ),
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkCard : AppColors.lightCard,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: color.withValues(alpha: 0.35)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 17, color: color),
-              if (label != null) ...[
-                const SizedBox(width: 5),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 2. Horizontal Segmented Workspace Tabs + Quick Action Pill Dock
-  Widget _buildWorkspaceNavAndQuickDock({
-    required BuildContext context,
-    required bool isDark,
-    required String activeWorkshopId,
-    required int projectsCount,
-    required int ordersCount,
-    required int quotedOrdersCount,
-    required int availableRemnantsCount,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
-        border: Border(
-          bottom: BorderSide(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
-      ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1280),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 10,
-            children: [
-              // Horizontal Segmented Tabs (Side-by-side, never stacked vertically!)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildWorkspaceTabButton(
-                      index: 0,
-                      icon: Icons.architecture_rounded,
-                      label: 'المشاريع والقياسات ($projectsCount)',
-                      isDark: isDark,
-                    ),
-                    const SizedBox(width: 8),
-                    _buildWorkspaceTabButton(
-                      index: 1,
-                      icon: Icons.local_shipping_outlined,
-                      label: 'التوريد والموردين ($ordersCount)',
-                      badgeText: quotedOrdersCount > 0
-                          ? '$quotedOrdersCount تسعيرة جديدة'
-                          : null,
-                      isDark: isDark,
-                    ),
-                    const SizedBox(width: 8),
-                    _buildWorkspaceTabButton(
-                      index: 2,
-                      icon: Icons.handyman_outlined,
-                      label: 'أدوات وإعدادات الورشة',
-                      isDark: isDark,
-                    ),
-                    const SizedBox(width: 8),
-                    _buildWorkspaceTabButton(
-                      index: 3,
-                      icon: Icons.layers_rounded,
-                      label: 'مخزن الفضلات ($availableRemnantsCount)',
-                      isDark: isDark,
-                    ),
-                  ],
-                ),
-              ),
-
-              // Quick-Access Pill Dock (1-click jump without scrolling)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text(
-                        'مشروع جديد',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12,
-                        ),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.amberLight,
-                        foregroundColor: AppColors.darkBackground,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                      ),
-                      onPressed: () =>
-                          _showNewProjectDialog(context, activeWorkshopId),
-                    ),
-                    const SizedBox(width: 8),
-                    _buildQuickDockPill(
-                      icon: Icons.receipt_long_outlined,
-                      label: 'طلبات الموردين',
-                      color: AppColors.glassBlueLight,
-                      isDark: isDark,
-                      onTap: () => context.push(
-                        '/dashboard/owner/orders?workshopId=$activeWorkshopId',
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    _buildQuickDockPill(
-                      icon: Icons.storefront_outlined,
-                      label: 'دليل الموردين',
-                      color: AppColors.amberLight,
-                      isDark: isDark,
-                      onTap: () => context.push('/dashboard/owner/suppliers'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWorkspaceTabButton({
-    required int index,
-    required IconData icon,
-    required String label,
-    String? badgeText,
-    required bool isDark,
-  }) {
-    final isSelected = _selectedTabIndex == index;
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: () => setState(() => _selectedTabIndex = index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? AppColors.amberPrimary.withValues(alpha: 0.18)
-              : (isDark ? AppColors.darkCard : AppColors.lightCard),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isSelected
-                ? AppColors.amberLight
-                : (isDark ? AppColors.darkBorder : AppColors.lightBorder),
-            width: isSelected ? 1.4 : 1.0,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 17,
-              color: isSelected
-                  ? AppColors.amberLight
-                  : (isDark ? AppColors.slate300 : AppColors.slate600),
-            ),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                color: isSelected
-                    ? AppColors.amberLight
-                    : (isDark ? AppColors.slate200 : AppColors.slate800),
-              ),
-            ),
-            if (badgeText != null) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.amberLight,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  badgeText,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.darkBackground,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildQuickDockPill({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkCard : AppColors.lightCard,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 15, color: color),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: isDark ? AppColors.slate200 : AppColors.slate800,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 3. TAB 0: Projects & Measurements Workspace (2-Column Grid, Immediately Visible!)
+  /// TAB 0: Projects & Measurements Workspace
   Widget _buildProjectsTabWorkspace({
     required BuildContext context,
     required AsyncValue<List<Project>> projectsAsync,
@@ -769,41 +297,39 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
     required int activeClients,
   }) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final showMobileKpiStrip = screenWidth < 820;
+    final showMobileKpiStrip = screenWidth < 880;
+    final projectsCount = projectsAsync.value?.length ?? 0;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Slim KPI strip on mobile/small tablets
+          // Animated KPI Strip on mobile/tablet
           if (showMobileKpiStrip) ...[
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  _buildInlineKpiPill(
+                  DashboardKpiPill(
                     icon: Icons.folder_copy_outlined,
                     label: 'المشاريع',
-                    value: '${projectsAsync.value?.length ?? 0}',
+                    value: projectsCount,
                     color: AppColors.amberLight,
-                    isDark: isDark,
                   ),
                   const SizedBox(width: 8),
-                  _buildInlineKpiPill(
+                  DashboardKpiPill(
                     icon: Icons.window_rounded,
                     label: 'وحدات القياس',
-                    value: '$totalUnits',
+                    value: totalUnits,
                     color: AppColors.glassBlueLight,
-                    isDark: isDark,
                   ),
                   const SizedBox(width: 8),
-                  _buildInlineKpiPill(
+                  DashboardKpiPill(
                     icon: Icons.people_alt_outlined,
                     label: 'العملاء',
-                    value: '$activeClients',
+                    value: activeClients,
                     color: AppColors.success,
-                    isDark: isDark,
                   ),
                 ],
               ),
@@ -811,8 +337,9 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
             const SizedBox(height: 10),
           ],
 
-          // Search Bar Row
+          // Search Bar with Working Clear Button Controller
           TextField(
+            controller: _searchController,
             decoration: InputDecoration(
               hintText:
                   'ابحث باسم المشروع أو العميل أو الهاتف أو الموقع...',
@@ -823,8 +350,12 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
               ),
               suffixIcon: _searchQuery.isNotEmpty
                   ? IconButton(
+                      tooltip: 'مسح البحث',
                       icon: const Icon(Icons.clear_rounded, size: 18),
-                      onPressed: () => setState(() => _searchQuery = ''),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _searchQuery = '');
+                      },
                     )
                   : null,
               filled: true,
@@ -835,14 +366,17 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
                 vertical: 11,
               ),
               enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(10),
                 borderSide: BorderSide(
                   color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
                 ),
               ),
               focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(8),
-                borderSide: const BorderSide(color: AppColors.glassBlueLight),
+                borderRadius: BorderRadius.circular(10),
+                borderSide: const BorderSide(
+                  color: AppColors.glassBlueLight,
+                  width: 1.4,
+                ),
               ),
             ),
             onChanged: (val) =>
@@ -850,7 +384,7 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Projects Grid (2 columns on desktop/tablet so user sees 4+ projects at once without scrolling!)
+          // Projects Grid / Skeleton Loading / Empty State
           Expanded(
             child: projectsAsync.when(
               data: (projects) {
@@ -876,29 +410,62 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
                         ? 3
                         : (constraints.maxWidth >= 660 ? 2 : 1);
 
-                    return GridView.builder(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      itemCount: filtered.length,
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columns,
-                        mainAxisSpacing: 12,
-                        crossAxisSpacing: 12,
-                        mainAxisExtent: 168,
-                      ),
-                      itemBuilder: (context, index) {
-                        final project = filtered[index];
-                        return _buildCompactProjectCard(
-                          context: context,
-                          project: project,
-                          activeWorkshopId: activeWorkshopId,
-                          isDark: isDark,
-                        );
-                      },
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_searchQuery.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              'نتائج البحث: ${filtered.length} من ${projects.length} مشروع',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? AppColors.slate400
+                                    : AppColors.slate600,
+                              ),
+                            ),
+                          ),
+                        ],
+                        Expanded(
+                          child: GridView.builder(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            itemCount: filtered.length,
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: columns,
+                                  mainAxisSpacing: 12,
+                                  crossAxisSpacing: 12,
+                                  mainAxisExtent: 152,
+                                ),
+                            itemBuilder: (context, index) {
+                              final project = filtered[index];
+                              return ProjectOverviewCard(
+                                key: ValueKey(project.id),
+                                project: project,
+                                index: index,
+                                onOpenMeasurements: () => context.push(
+                                  '/dashboard/owner/projects/${project.id}?workshopId=$activeWorkshopId',
+                                ),
+                                onOpenRequirements: () => context.push(
+                                  '/dashboard/owner/projects/${project.id}/requirements?workshopId=$activeWorkshopId',
+                                ),
+                                onDelete: () => _confirmDeleteProject(
+                                  context,
+                                  activeWorkshopId,
+                                  project,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     );
                   },
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
+              loading: () => const ProjectCardSkeletonGrid(),
               error: (err, _) => Center(
                 child: Text(
                   'حدث خطأ أثناء تحميل المشاريع: $err',
@@ -912,640 +479,90 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
     );
   }
 
-  Widget _buildCompactProjectCard({
-    required BuildContext context,
-    required Project project,
-    required String activeWorkshopId,
-    required bool isDark,
-  }) {
-    final theme = Theme.of(context);
-    return Material(
-      color: isDark ? AppColors.darkCard : AppColors.lightSurface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => context.push(
-          '/dashboard/owner/projects/${project.id}?workshopId=$activeWorkshopId',
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // RTL Right-Edge Amber Indicator Bar
-            Container(
-              width: 4,
-              decoration: const BoxDecoration(
-                color: AppColors.amberLight,
-                borderRadius: BorderRadius.horizontal(
-                  right: Radius.circular(10),
-                ),
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Row 1: Title + Unit Count Badge + Delete Button
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(7),
-                          decoration: BoxDecoration(
-                            color: AppColors.amberPrimary.withValues(
-                              alpha: 0.14,
-                            ),
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: const Icon(
-                            Icons.architecture_rounded,
-                            color: AppColors.amberLight,
-                            size: 18,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            project.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppColors.glassBlue.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: AppColors.glassBlueLight.withValues(
-                                alpha: 0.35,
-                              ),
-                            ),
-                          ),
-                          child: Text(
-                            '${project.unitCount} وحدة',
-                            style: const TextStyle(
-                              color: AppColors.glassBlueLight,
-                              fontWeight: FontWeight.w800,
-                              fontFamily: 'monospace',
-                              fontSize: 11,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-
-                    // Row 2: Client & Location Metadata
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 4,
-                      children: [
-                        if (project.clientName.isNotEmpty)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.person_outline_rounded,
-                                size: 13,
-                                color: AppColors.slate400,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${project.clientName}${project.clientPhone.isNotEmpty ? " • ${project.clientPhone}" : ""}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: isDark
-                                      ? AppColors.slate300
-                                      : AppColors.slate600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        if (project.location.isNotEmpty)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.place_outlined,
-                                size: 13,
-                                color: AppColors.slate400,
-                              ),
-                              const SizedBox(width: 3),
-                              Text(
-                                project.location,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: isDark
-                                      ? AppColors.slate400
-                                      : AppColors.slate600,
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                    const Spacer(),
-
-                    // Row 3: 3 Direct 1-Click Action Buttons (as designed in Stitch!)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton.icon(
-                            icon: const Icon(Icons.straighten_rounded, size: 15),
-                            label: const Text(
-                              'فتح القياسات',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.amberLight,
-                              foregroundColor: AppColors.darkBackground,
-                              elevation: 0,
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 6,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                            ),
-                            onPressed: () => context.push(
-                              '/dashboard/owner/projects/${project.id}?workshopId=$activeWorkshopId',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            icon: const Icon(
-                              Icons.assignment_outlined,
-                              size: 15,
-                              color: AppColors.glassBlueLight,
-                            ),
-                            label: const Text(
-                              'الاحتياجات والتوريد',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.glassBlueLight,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              side: BorderSide(
-                                color: AppColors.glassBlueLight.withValues(
-                                  alpha: 0.45,
-                                ),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 6,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                            ),
-                            onPressed: () => context.push(
-                              '/dashboard/owner/projects/${project.id}/requirements?workshopId=$activeWorkshopId',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: 'حذف المشروع',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
-                            color: AppColors.error,
-                            size: 18,
-                          ),
-                          onPressed: () => _confirmDeleteProject(
-                            context,
-                            activeWorkshopId,
-                            project,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildEmptyProjectsState(
     BuildContext context,
     String activeWorkshopId,
     bool isDark,
   ) {
     final theme = Theme.of(context);
+    final isSearching = _searchQuery.isNotEmpty;
+
     return Center(
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 460),
-        padding: const EdgeInsets.all(28),
-        decoration: BoxDecoration(
-          color: isDark ? AppColors.darkCard : AppColors.lightSurface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-          ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.folder_open_rounded,
-              size: 52,
-              color: isDark ? AppColors.slate600 : AppColors.slate400,
+      child: StaggeredEntrance(
+        index: 0,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 460),
+          padding: const EdgeInsets.all(28),
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkCard : AppColors.lightSurface,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
             ),
-            const SizedBox(height: 12),
-            Text(
-              _searchQuery.isEmpty
-                  ? 'لا توجد مشاريع مسجلة لهذه الورشة بعد'
-                  : 'لا توجد مشاريع مطابقة لبحثك',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _searchQuery.isEmpty
-                  ? 'ابدأ بإضافة أول مشروع لحفظ قياسات الشبابيك وحساب الاحتياجات والتقطيع.'
-                  : 'جرب البحث باسم آخر أو مسح نص البحث.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: AppColors.slate400,
-              ),
-            ),
-            if (_searchQuery.isEmpty) ...[
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.add_business_rounded),
-                label: const Text('إنشاء أول مشروع الآن'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.amberLight,
-                  foregroundColor: AppColors.darkBackground,
-                ),
-                onPressed: () =>
-                    _showNewProjectDialog(context, activeWorkshopId),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 4. TAB 1: Supply, Orders & Suppliers Workspace (Side-by-Side Hub)
-  Widget _buildSupplyAndSuppliersTabWorkspace({
-    required BuildContext context,
-    required AsyncValue<List<OrderModel>> ordersAsync,
-    required String activeWorkshopId,
-    required bool isDark,
-  }) {
-    final orders = ordersAsync.value ?? [];
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Top 2 Side-by-Side Action Cards (Orders & Suppliers Directory)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final isWide = constraints.maxWidth >= 680;
-              final cards = [
-                _buildHubActionCard(
-                  title: 'طلبات التوريد وأوامر الشراء',
-                  subtitle:
-                      'متابعة الطلبات المرسلة من احتياجات المشاريع، مراجعة تسعيرات الموردين واعتمادها',
-                  badgeText: '${orders.length} طلب',
-                  icon: Icons.local_shipping_outlined,
-                  color: AppColors.glassBlueLight,
-                  isDark: isDark,
-                  onTap: () => context.push(
-                    '/dashboard/owner/orders?workshopId=$activeWorkshopId',
-                  ),
-                ),
-                _buildHubActionCard(
-                  title: 'دليل الموردين المعتمدين',
-                  subtitle:
-                      'استعراض الموردين وأرقام التواصل المباشر عبر واتساب والعناوين',
-                  badgeText: 'دليل الموردين',
-                  icon: Icons.storefront_rounded,
-                  color: AppColors.amberLight,
-                  isDark: isDark,
-                  onTap: () => context.push('/dashboard/owner/suppliers'),
-                ),
-              ];
-
-              if (isWide) {
-                return Row(
-                  children: [
-                    Expanded(child: cards[0]),
-                    const SizedBox(width: 12),
-                    Expanded(child: cards[1]),
-                  ],
-                );
-              }
-              return Column(
-                children: [
-                  cards[0],
-                  const SizedBox(height: 8),
-                  cards[1],
-                ],
-              );
-            },
           ),
-          const SizedBox(height: 16),
-
-          // Live Recent Orders Table / Grid right inside the tab
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'أحدث طلبات التوريد وعروض الأسعار من الموردين',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-              ),
-              TextButton.icon(
-                icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                label: const Text('عرض كل الطلبات'),
-                onPressed: () => context.push(
-                  '/dashboard/owner/orders?workshopId=$activeWorkshopId',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: orders.isEmpty
-                ? Center(
-                    child: Text(
-                      'لا توجد طلبات توريد مرسلة بعد — يمكنك إرسال طلب مباشرة من شاشة احتياجات أي مشروع.',
-                      style: TextStyle(
-                        color: isDark
-                            ? AppColors.slate400
-                            : AppColors.slate600,
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    itemCount: orders.take(6).length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final order = orders[index];
-                      final isQuoted = order.status == OrderStatus.quoted;
-                      return Material(
-                        color: isDark
-                            ? AppColors.darkCard
-                            : AppColors.lightSurface,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: BorderSide(
-                            color: isQuoted
-                                ? AppColors.amberLight
-                                : (isDark
-                                      ? AppColors.darkBorder
-                                      : AppColors.lightBorder),
-                          ),
-                        ),
-                        child: ListTile(
-                          dense: true,
-                          onTap: () => context.push(
-                            '/dashboard/owner/orders/${order.id}?workshopId=$activeWorkshopId',
-                          ),
-                          leading: Icon(
-                            isQuoted
-                                ? Icons.request_quote_rounded
-                                : Icons.receipt_long_rounded,
-                            color: isQuoted
-                                ? AppColors.amberLight
-                                : AppColors.glassBlueLight,
-                          ),
-                          title: Text(
-                            '${order.orderNumber} • ${order.supplierName}${order.projectName.isNotEmpty ? " (${order.projectName})" : ""}',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
-                          subtitle: Text(
-                            'الأصناف المتوفرة: ${order.availableItemsCount}/${order.items.length} • الإجمالي: ${order.computedTotal.toStringAsFixed(2)} ${order.currency}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: (isQuoted
-                                      ? AppColors.amberLight
-                                      : AppColors.glassBlueLight)
-                                  .withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              order.status.arabicLabel,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: isQuoted
-                                    ? AppColors.amberLight
-                                    : AppColors.glassBlueLight,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 5. TAB 2: Workshop Tools, Rules & Branches (Side-by-Side Grid)
-  Widget _buildWorkshopToolsTabWorkspace({
-    required BuildContext context,
-    required WorkshopInfo activeWorkshop,
-    required String activeWorkshopId,
-    required List<WorkshopInfo> workshops,
-    required bool isDark,
-  }) {
-    final tools = [
-      {
-        'title': 'قواعد التقطيع ومعايير منشار 660 سم',
-        'desc': 'تخصيص معادلات الخصم وسماكة شفرة المنشار وطول القضيب القياسي',
-        'icon': Icons.tune_rounded,
-        'color': AppColors.amberLight,
-        'onTap': () =>
-            context.push('/dashboard/owner/rules?workshopId=$activeWorkshopId'),
-      },
-      {
-        'title': 'مخزون الفضلات (Remnants)',
-        'desc': 'إدارة بواقي قضبان الألمنيوم الصالحة لإعادة الاستخدام وتقليل الهدر',
-        'icon': Icons.inventory_2_outlined,
-        'color': AppColors.success,
-        'onTap': () => context.push(
-          '/dashboard/owner/remnants?workshopId=$activeWorkshopId',
-        ),
-      },
-      {
-        'title': 'ماسح قطع الألمنيوم QR',
-        'desc': 'مسح ملصقات القطع المقصوصة في الورشة للتحقق من الأبعاد والوحدة',
-        'icon': Icons.qr_code_scanner_rounded,
-        'color': AppColors.glassBlueLight,
-        'onTap': () => context.push('/scanner'),
-      },
-      {
-        'title': 'إضافة فرع / ورشة عمل جديدة',
-        'desc': 'تسجيل ورشة إضافية تحت حسابك والتبديل الفوري بينها من الشريط العلوي',
-        'icon': Icons.add_home_work_rounded,
-        'color': AppColors.amberPrimary,
-        'onTap': () => _showNewWorkshopDialog(context),
-      },
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final columns = constraints.maxWidth >= 680 ? 2 : 1;
-          return GridView.builder(
-            itemCount: tools.length,
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: columns,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              mainAxisExtent: 112,
-            ),
-            itemBuilder: (context, index) {
-              final t = tools[index];
-              final color = t['color'] as Color;
-              return _buildHubActionCard(
-                title: t['title'] as String,
-                subtitle: t['desc'] as String,
-                badgeText: 'أداة هندسية',
-                icon: t['icon'] as IconData,
-                color: color,
-                isDark: isDark,
-                onTap: t['onTap'] as VoidCallback,
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildHubActionCard({
-    required String title,
-    required String subtitle,
-    required String badgeText,
-    required IconData icon,
-    required Color color,
-    required bool isDark,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: isDark ? AppColors.darkCard : AppColors.lightSurface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(
-          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                padding: const EdgeInsets.all(11),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: color.withValues(alpha: 0.35)),
+                  color: (isSearching
+                          ? AppColors.glassBlue
+                          : AppColors.amberPrimary)
+                      .withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: color, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            badgeText,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: color,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: isDark
-                            ? AppColors.slate400
-                            : AppColors.slate600,
-                      ),
-                    ),
-                  ],
+                child: Icon(
+                  isSearching
+                      ? Icons.search_off_rounded
+                      : Icons.folder_open_rounded,
+                  size: 40,
+                  color: isSearching
+                      ? AppColors.glassBlueLight
+                      : AppColors.amberLight,
                 ),
               ),
+              const SizedBox(height: 14),
+              Text(
+                isSearching
+                    ? 'لا توجد مشاريع مطابقة لبحثك'
+                    : 'لا توجد مشاريع مسجلة لهذه الورشة بعد',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                isSearching
+                    ? 'جرب البحث باسم آخر أو امسح نص البحث لعرض جميع المشاريع.'
+                    : 'ابدأ بإضافة أول مشروع لحفظ قياسات الشبابيك وحساب الاحتياجات وخطط التقطيع تلقائياً.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: AppColors.slate400,
+                ),
+              ),
+              const SizedBox(height: 18),
+              if (isSearching)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.clear_rounded, size: 17),
+                  label: const Text('مسح البحث'),
+                  onPressed: () {
+                    _searchController.clear();
+                    setState(() => _searchQuery = '');
+                  },
+                )
+              else
+                ElevatedButton.icon(
+                  icon: const Icon(Icons.add_business_rounded),
+                  label: const Text('إنشاء أول مشروع الآن'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.amberLight,
+                    foregroundColor: AppColors.darkBackground,
+                  ),
+                  onPressed: () =>
+                      _showNewProjectDialog(context, activeWorkshopId),
+                ),
             ],
           ),
         ),
@@ -1553,7 +570,7 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
     );
   }
 
-  /// 6. Compact Technical Status Footer Bar (32px)
+  /// Slim Technical Status Footer Bar (tablet/desktop)
   Widget _buildCompactStatusBar({
     required WorkshopInfo activeWorkshop,
     required int workshopsCount,
@@ -1616,14 +633,31 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
     String workshopId,
     Project project,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showAnimatedAppDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
           children: [
-            Icon(Icons.delete_forever_rounded, color: AppColors.error),
-            SizedBox(width: 8),
-            Text('حذف المشروع نهائياً'),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.delete_forever_rounded,
+                color: AppColors.error,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'حذف المشروع نهائياً',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+            ),
           ],
         ),
         content: Text(
@@ -1683,13 +717,36 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
     final locationCtrl = TextEditingController();
     bool isSaving = false;
 
-    showDialog(
+    showAnimatedAppDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) {
           return AlertDialog(
-            title: const Text('مشروع جديد'),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.amberLight.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.add_business_rounded,
+                    color: AppColors.amberLight,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Text(
+                  'مشروع جديد',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1776,7 +833,9 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
                             );
                           }
                         } finally {
-                          setDialogState(() => isSaving = false);
+                          if (context.mounted) {
+                            setDialogState(() => isSaving = false);
+                          }
                         }
                       },
                 child: isSaving
@@ -1791,7 +850,12 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      clientNameCtrl.dispose();
+      clientPhoneCtrl.dispose();
+      locationCtrl.dispose();
+    });
   }
 
   void _showNewWorkshopDialog(BuildContext context) {
@@ -1800,13 +864,38 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
     final phoneCtrl = TextEditingController();
     bool isSaving = false;
 
-    showDialog(
+    showAnimatedAppDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDialogState) {
           return AlertDialog(
-            title: const Text('إضافة ورشة عمل جديدة'),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            title: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.amberLight.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.add_home_work_rounded,
+                    color: AppColors.amberLight,
+                    size: 21,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'إضافة ورشة عمل جديدة',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1896,7 +985,9 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
                             );
                           }
                         } finally {
-                          setDialogState(() => isSaving = false);
+                          if (context.mounted) {
+                            setDialogState(() => isSaving = false);
+                          }
                         }
                       },
                 child: isSaving
@@ -1911,6 +1002,10 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      locationCtrl.dispose();
+      phoneCtrl.dispose();
+    });
   }
 }
