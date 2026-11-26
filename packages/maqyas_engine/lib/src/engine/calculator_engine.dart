@@ -21,24 +21,56 @@ class CalculatorEngine {
     final ruleVersionIdsUsed = <String>[];
     final pieces = <CutPiece>[];
 
-    // Distinct item codes dynamically loaded from the active rules for this system
-    final availableItems = selector.getAvailableItemCodes(profileSystemId: spec.profileSystemId);
+    // Distinct item codes dynamically loaded from the active rules for this system + item type
+    final isBuiltInType =
+        spec.unitType == 'window' || spec.unitType == 'facade';
+    final availableItems = selector.getAvailableItemCodes(
+      profileSystemId: spec.profileSystemId,
+      itemTypeId: spec.unitType,
+    );
     final targetItems = availableItems.isNotEmpty
         ? availableItems
-        : [
-            'track',
-            'u_profile',
-            'side',
-            'kaab',
-            'handle',
-            'shankal',
-            if (spec.hasScreen && spec.screenCount > 0) ...[
-              'screen_vertical',
-              'screen_horizontal',
-            ],
-            'glass_height',
-            'glass_width',
-          ];
+        : (isBuiltInType
+            ? [
+                'track',
+                'u_profile',
+                'side',
+                'kaab',
+                'handle',
+                'shankal',
+                if (spec.hasScreen && spec.screenCount > 0) ...[
+                  'screen_vertical',
+                  'screen_horizontal',
+                ],
+                'glass_height',
+                'glass_width',
+              ]
+            : <String>[]);
+
+    if (targetItems.isEmpty) {
+      issues.add(
+        RuleIssue(
+          itemCode: spec.unitType,
+          message:
+              'لا توجد قواعد قص أو إكسسوارات معتمدة للنوع "${spec.unitType}" في النظام "${spec.profileSystemId}".',
+          severity: IssueSeverity.warning,
+        ),
+      );
+      return CalculationResult(
+        pieces: const [],
+        glass: GlassSpecification(
+          paneWidthCm: 0,
+          paneHeightCm: 0,
+          quantity: 0,
+          glazingMode: spec.glazingMode,
+          glassType: spec.glassType,
+          thicknessMm: spec.glassThicknessMm,
+        ),
+        accessories: const [],
+        issues: issues,
+        ruleVersionIdsUsed: ruleVersionIdsUsed,
+      );
+    }
 
     // 1. Select rules for each target item
     final selectedRules = <String, CalculationRule>{};
@@ -110,29 +142,46 @@ class CalculatorEngine {
 
     // 3. Evaluate lengths and quantities in topological order
     final calculatedLengths = <String, double>{};
+    final dynamicAccessories = <AccessoryItem>[];
 
     for (final itemCode in evalOrder) {
       final rule = selectedRules[itemCode];
       if (rule == null) continue;
 
       try {
-        final lengthVal = ExpressionEvaluator.evaluateNumeric(rule.lengthFormula, env).toDouble();
         final qtyVal = ExpressionEvaluator.evaluateNumeric(rule.quantityFormula, env).round();
-
-        if (lengthVal <= 0) {
-          issues.add(
-            RuleIssue(
-              itemCode: itemCode,
-              message: 'Invalid length ($lengthVal cm) for item "$itemCode". Length must be strictly positive (> 0). Blocks calculation.',
-            ),
-          );
-        }
 
         if (qtyVal < 0) {
           issues.add(
             RuleIssue(
               itemCode: itemCode,
               message: 'Invalid quantity ($qtyVal) for item "$itemCode". Quantity must be non-negative (>= 0).',
+            ),
+          );
+        }
+
+        if (rule.isAccessoryRule) {
+          env['${itemCode}_qty'] = qtyVal;
+          if (qtyVal > 0) {
+            dynamicAccessories.add(
+              AccessoryItem(
+                code: itemCode,
+                nameArabic: rule.nameArabic.isNotEmpty ? rule.nameArabic : itemCode,
+                quantity: qtyVal,
+                unit: rule.accessoryUnit.isNotEmpty ? rule.accessoryUnit : 'piece',
+              ),
+            );
+          }
+          continue;
+        }
+
+        final lengthVal = ExpressionEvaluator.evaluateNumeric(rule.lengthFormula, env).toDouble();
+
+        if (lengthVal <= 0) {
+          issues.add(
+            RuleIssue(
+              itemCode: itemCode,
+              message: 'Invalid length ($lengthVal cm) for item "$itemCode". Length must be strictly positive (> 0). Blocks calculation.',
             ),
           );
         }
@@ -187,8 +236,10 @@ class CalculatorEngine {
       thicknessMm: spec.glassThicknessMm,
     );
 
-    // 5. Calculate Accessories (Section 8.6)
-    final accessories = _calculateAccessories(spec);
+    // 5. Calculate Accessories (dynamic accessory rules take priority; built-in fallback for window/facade)
+    final accessories = dynamicAccessories.isNotEmpty
+        ? dynamicAccessories
+        : (isBuiltInType ? _calculateAccessories(spec) : const <AccessoryItem>[]);
 
     return CalculationResult(
       pieces: pieces,

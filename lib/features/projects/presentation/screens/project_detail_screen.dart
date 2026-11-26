@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +7,8 @@ import 'package:maqyas_engine/maqyas_engine.dart';
 import 'package:meqyas/app/theme/app_colors.dart';
 import 'package:meqyas/features/auth/presentation/controllers/auth_controller.dart';
 
+import '../../../../features/item_types/data/item_types_repository.dart';
+import '../../../../features/item_types/domain/item_type_model.dart';
 import '../../../../features/rules/data/rules_repository.dart';
 import '../../data/projects_repository.dart';
 import '../../domain/models/project.dart';
@@ -51,11 +54,27 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
   Future<void> _addNewItemOfType({
     required String workshopId,
     required String unitType,
+    String? customTypeLabelAr,
+    String? preferredProfileSystemId,
+    bool hasScreenByDefault = true,
     required ProjectDefaults defaults,
     required List<ProjectUnit> existingUnits,
   }) async {
     if (workshopId.isEmpty) return;
-    final nextName = ProjectUnit.nextAutoName(unitType, existingUnits);
+    final nextName = ProjectUnit.nextAutoName(
+      unitType,
+      existingUnits,
+      customTypeLabelAr: customTypeLabelAr,
+    );
+    final resolvedProfileSystemId =
+        (preferredProfileSystemId != null &&
+            preferredProfileSystemId.isNotEmpty)
+        ? preferredProfileSystemId
+        : defaults.profileSystemId;
+    final initialOverrides = <String, dynamic>{
+      if (resolvedProfileSystemId != defaults.profileSystemId)
+        'profileSystemId': resolvedProfileSystemId,
+    };
     final newUnit = ProjectUnit(
       id: '',
       projectId: widget.projectId,
@@ -65,13 +84,15 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
       heightCm: 0.0,
       quantity: 1,
       unitType: unitType,
+      hasScreen: hasScreenByDefault,
+      screenCount: hasScreenByDefault ? 1 : 0,
       glazingMode: defaults.glazingMode,
-      profileSystemId: defaults.profileSystemId,
+      profileSystemId: resolvedProfileSystemId,
       color: defaults.color,
       glassType: defaults.glassType,
       glassThicknessMm: defaults.glassThicknessMm,
       hasGasket: defaults.hasGasket,
-      overrides: const {},
+      overrides: initialOverrides,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -143,6 +164,8 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
         ref.watch(effectiveRulesProvider(workshopId)).value ??
         SeedRules.getSystem2000BeadedRules();
     final defaults = project?.defaults ?? const ProjectDefaults();
+    final selectableItemTypes =
+        ref.watch(activeItemTypesProvider).value ?? ItemTypeModel.defaults;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -164,7 +187,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
 
         const SizedBox(height: 16),
 
-        // 2. Add Item Type Buttons (شباك / واجهة)
+        // 2. Dynamic Add Item Type Dropdown (populated from Admin-managed Item Types)
         Directionality(
           textDirection: TextDirection.rtl,
           child: Row(
@@ -177,25 +200,83 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
                   ),
                 ),
               ),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('إضافة شباك'),
-                onPressed: () => _addNewItemOfType(
-                  workshopId: workshopId,
-                  unitType: 'window',
-                  defaults: defaults,
-                  existingUnits: units,
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('إضافة واجهة'),
-                onPressed: () => _addNewItemOfType(
-                  workshopId: workshopId,
-                  unitType: 'facade',
-                  defaults: defaults,
-                  existingUnits: units,
+              PopupMenuButton<ItemTypeModel>(
+                tooltip: 'اختيار نوع العنصر لإضافته',
+                onSelected: (selectedType) {
+                  final preferredSystem =
+                      selectedType.allowedProfileSystemIds.isNotEmpty &&
+                          !selectedType.supportsProfileSystem(
+                            defaults.profileSystemId,
+                          )
+                      ? selectedType.allowedProfileSystemIds.first
+                      : null;
+                  _addNewItemOfType(
+                    workshopId: workshopId,
+                    unitType: selectedType.code,
+                    customTypeLabelAr: selectedType.nameArabic,
+                    preferredProfileSystemId: preferredSystem,
+                    hasScreenByDefault: selectedType.visibleFields.contains(
+                      'hasScreen',
+                    ),
+                    defaults: defaults,
+                    existingUnits: units,
+                  );
+                },
+                itemBuilder: (context) => selectableItemTypes
+                    .map(
+                      (itemType) => PopupMenuItem<ItemTypeModel>(
+                        value: itemType,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              itemType.iconData,
+                              size: 18,
+                              color: AppColors.amberLight,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'إضافة ${itemType.nameArabic}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 11,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.amberPrimary,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.add_rounded, size: 19, color: Colors.white),
+                      SizedBox(width: 6),
+                      Text(
+                        'إضافة عنصر',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      SizedBox(width: 4),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 19,
+                        color: Colors.white,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -231,7 +312,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'اضغط "إضافة شباك" أو "إضافة واجهة" لإضافة العناصر (شباك 1، شباك 2، واجهة 1...) وإدخال قياساتها.',
+                  'اضغط «إضافة عنصر» لاختيار نوع العنصر من القائمة وإدخال قياساته.',
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: AppColors.slate400,
@@ -852,12 +933,14 @@ class _ProjectUnitInlineCardState
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              UnitAccessoriesAndMeshSection(
-                unit: u,
-                effectiveGlazingMode: effGlazing,
-                onUnitChanged: _saveUpdatedUnit,
-              ),
+              if (u.unitType == 'window' || u.unitType == 'facade') ...[
+                const SizedBox(height: 12),
+                UnitAccessoriesAndMeshSection(
+                  unit: u,
+                  effectiveGlazingMode: effGlazing,
+                  onUnitChanged: _saveUpdatedUnit,
+                ),
+              ],
               const SizedBox(height: 10),
               Align(
                 alignment: AlignmentDirectional.centerStart,
@@ -876,15 +959,23 @@ class _ProjectUnitInlineCardState
                     style: const TextStyle(fontSize: 12),
                   ),
                   onPressed: () {
+                    final unitProfileSystemId = u.effectiveProfileSystemId(d);
                     final projectEffectiveRules =
                         ProjectUnit.resolveEffectiveRules(
                           widget.workshopRules,
                           projectDefaults: d,
-                        );
+                        )
+                            .where(
+                              (r) =>
+                                  r.matchesProfileSystem(unitProfileSystemId) &&
+                                  r.matchesItemType(u.unitType) &&
+                                  !r.isAccessoryRule,
+                            )
+                            .toList();
                     ProjectDeductionsSheet.show(
                       context: context,
                       title: 'تعديل التخسيمات لـ "${u.name}"',
-                      subtitle: 'تطبق هذه التخسيمات على هذا العنصر فقط، ويمكنك استرجاع افتراضي المشروع بضغطة زر.',
+                      subtitle: 'تطبق هذه التخسيمات على هذا العنصر فقط (النظام: $unitProfileSystemId)، ويمكنك استرجاع الافتراضي بضغطة زر.',
                       baseRules: projectEffectiveRules,
                       currentOverrides: u.unitRuleOverrides,
                       onSave: (newOverrides) async {

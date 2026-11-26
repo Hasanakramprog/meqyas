@@ -143,13 +143,22 @@ class _WorkshopRulesScreenState extends ConsumerState<WorkshopRulesScreen>
 
         final systemRules = rules.where((r) => r.profileSystemId == currentSystemId).toList();
 
-        // 2. Compute Engineering Preview for Reference Window (120 x 150 cm)
+        // Pick the matching itemType for preview (e.g. hinged_door for 450, window for 2000)
+        final specificTypes = systemRules
+            .map((r) => r.itemTypeId)
+            .where((t) => t.isNotEmpty && t != '*')
+            .toSet();
+        final previewUnitType =
+            specificTypes.isNotEmpty ? specificTypes.first : 'window';
+
+        // 2. Compute Engineering Preview for Reference Unit (120 x 150 cm)
         const sampleW = 120.0;
         const sampleH = 150.0;
         final spec = UnitSpecification(
           widthCm: sampleW,
           heightCm: sampleH,
           quantity: 1,
+          unitType: previewUnitType,
           sashCount: 2,
           screenCount: 1,
           hasScreen: true,
@@ -313,6 +322,48 @@ class _WorkshopRulesScreenState extends ConsumerState<WorkshopRulesScreen>
       return systemRules.where((r) => r.itemCode == itemCode).firstOrNull;
     }
 
+    if (currentSystemId != SeedRules.system2000Beaded) {
+      // Dynamic preview rows for any custom profile system (e.g., 450)
+      for (final r in systemRules) {
+        if (r.isAccessoryRule) {
+          final acc = calcResult.accessories
+              .where((a) => a.code == r.itemCode)
+              .firstOrNull;
+          final unitLabel = switch (r.accessoryUnit) {
+            'meter' => 'متر',
+            'roll' => 'لفة',
+            _ => 'قطعة',
+          };
+          rows.add(_EngineeringPreviewRowData(
+            titleArabic: r.nameArabic.isNotEmpty ? r.nameArabic : r.itemCode,
+            codeEnglish: '${r.itemCode} • إكسسوار',
+            quantity: acc?.quantity ?? 0,
+            formula: r.conditions.isNotEmpty
+                ? '${r.quantityFormula} (${r.conditions.join(', ')})'
+                : r.quantityFormula,
+            formattedResult: acc != null ? '${acc.quantity}' : 'مشروط',
+            unit: acc != null ? unitLabel : '',
+            rule: r,
+            isOverridden: overrides.containsKey(r.ruleKey),
+          ));
+        } else {
+          final piece = calcResult.pieces
+              .where((p) => p.itemCode == r.itemCode)
+              .firstOrNull;
+          rows.add(_EngineeringPreviewRowData(
+            titleArabic: r.nameArabic.isNotEmpty ? r.nameArabic : r.itemCode,
+            codeEnglish: r.itemCode,
+            quantity: piece?.quantity ?? 0,
+            formula: r.lengthFormula,
+            formattedResult: piece != null
+                ? piece.lengthCm.toStringAsFixed(1)
+                : '-',
+            rule: r,
+            isOverridden: overrides.containsKey(r.ruleKey),
+          ));
+        }
+      }
+    } else {
     // 1. Track (سكة 2000 بحاجب)
     final trackRule = findRule('track');
     final trackPiece = calcResult.pieces.where((p) => p.itemCode == 'track').firstOrNull;
@@ -438,6 +489,7 @@ class _WorkshopRulesScreenState extends ConsumerState<WorkshopRulesScreen>
         rule: r,
         isOverridden: r != null && overrides.containsKey(r.ruleKey),
       ));
+    }
     }
 
     return Column(

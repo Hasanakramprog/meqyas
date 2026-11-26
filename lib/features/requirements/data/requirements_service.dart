@@ -125,34 +125,39 @@ class RequirementsService {
           : engine;
       final calc = effectiveEngine.calculate(unit.toEngineSpec(projectDefaults));
 
-      final bColor = unit.brushColor.trim().isNotEmpty ? unit.brushColor.trim() : 'أسود';
-      brushSashesByColor[bColor] =
-          (brushSashesByColor[bColor] ?? 0) + (unit.sashCount * unit.quantity);
+      final isBuiltInWindowOrFacade =
+          unit.unitType == 'window' || unit.unitType == 'facade';
 
-      if (unit.hasScreen && unit.screenCount > 0) {
-        final unitScreens = unit.screenCount * unit.quantity;
-        brushScreensByColor[bColor] =
-            (brushScreensByColor[bColor] ?? 0) + unitScreens;
+      if (isBuiltInWindowOrFacade) {
+        final bColor = unit.brushColor.trim().isNotEmpty ? unit.brushColor.trim() : 'أسود';
+        brushSashesByColor[bColor] =
+            (brushSashesByColor[bColor] ?? 0) + (unit.sashCount * unit.quantity);
 
-        final svPiece =
-            calc.pieces.where((p) => p.itemCode == 'screen_vertical').firstOrNull;
-        final shPiece =
-            calc.pieces.where((p) => p.itemCode == 'screen_horizontal').firstOrNull;
-        final screenH = svPiece?.lengthCm ?? (unit.heightCm - 4.1).clamp(10.0, 400.0);
-        final screenW = shPiece?.lengthCm ?? (((unit.widthCm - 2.5) / 2) + 2).clamp(10.0, 400.0);
+        if (unit.hasScreen && unit.screenCount > 0) {
+          final unitScreens = unit.screenCount * unit.quantity;
+          brushScreensByColor[bColor] =
+              (brushScreensByColor[bColor] ?? 0) + unitScreens;
 
-        final mType = unit.meshType == 'aluminum' ? 'aluminum' : 'fiber';
-        final resolvedWidth = unit.meshRollWidthCm > 0
-            ? unit.meshRollWidthCm
-            : _pickBestMeshRollWidth(mType, screenW, screenH);
-        final cutAdvanceCm =
-            _advanceAlongRollCm(resolvedWidth.toDouble(), screenW, screenH);
-        final meshKey = '${mType}_$resolvedWidth';
-        meshTypeByKey[meshKey] = mType;
-        meshWidthByKey[meshKey] = resolvedWidth;
-        meshScreensByKey[meshKey] = (meshScreensByKey[meshKey] ?? 0) + unitScreens;
-        meshLengthCmByKey[meshKey] =
-            (meshLengthCmByKey[meshKey] ?? 0.0) + (cutAdvanceCm * unitScreens);
+          final svPiece =
+              calc.pieces.where((p) => p.itemCode == 'screen_vertical').firstOrNull;
+          final shPiece =
+              calc.pieces.where((p) => p.itemCode == 'screen_horizontal').firstOrNull;
+          final screenH = svPiece?.lengthCm ?? (unit.heightCm - 4.1).clamp(10.0, 400.0);
+          final screenW = shPiece?.lengthCm ?? (((unit.widthCm - 2.5) / 2) + 2).clamp(10.0, 400.0);
+
+          final mType = unit.meshType == 'aluminum' ? 'aluminum' : 'fiber';
+          final resolvedWidth = unit.meshRollWidthCm > 0
+              ? unit.meshRollWidthCm
+              : _pickBestMeshRollWidth(mType, screenW, screenH);
+          final cutAdvanceCm =
+              _advanceAlongRollCm(resolvedWidth.toDouble(), screenW, screenH);
+          final meshKey = '${mType}_$resolvedWidth';
+          meshTypeByKey[meshKey] = mType;
+          meshWidthByKey[meshKey] = resolvedWidth;
+          meshScreensByKey[meshKey] = (meshScreensByKey[meshKey] ?? 0) + unitScreens;
+          meshLengthCmByKey[meshKey] =
+              (meshLengthCmByKey[meshKey] ?? 0.0) + (cutAdvanceCm * unitScreens);
+        }
       }
 
       final unitColor =

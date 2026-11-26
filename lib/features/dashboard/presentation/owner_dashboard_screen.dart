@@ -851,10 +851,12 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
         },
       ),
     ).whenComplete(() {
-      nameCtrl.dispose();
-      clientNameCtrl.dispose();
-      clientPhoneCtrl.dispose();
-      locationCtrl.dispose();
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        nameCtrl.dispose();
+        clientNameCtrl.dispose();
+        clientPhoneCtrl.dispose();
+        locationCtrl.dispose();
+      });
     });
   }
 
@@ -1003,9 +1005,11 @@ class _OwnerDashboardScreenState extends ConsumerState<OwnerDashboardScreen> {
         },
       ),
     ).whenComplete(() {
-      nameCtrl.dispose();
-      locationCtrl.dispose();
-      phoneCtrl.dispose();
+      Future<void>.delayed(const Duration(milliseconds: 300), () {
+        nameCtrl.dispose();
+        locationCtrl.dispose();
+        phoneCtrl.dispose();
+      });
     });
   }
 }

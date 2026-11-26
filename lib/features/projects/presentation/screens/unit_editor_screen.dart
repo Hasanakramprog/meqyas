@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../item_types/data/item_types_repository.dart';
+import '../../../item_types/domain/item_type_model.dart';
 import 'package:go_router/go_router.dart';
 import 'package:maqyas_engine/maqyas_engine.dart';
 import 'package:meqyas/app/theme/app_colors.dart';
@@ -477,27 +479,62 @@ class _UnitEditorScreenState extends ConsumerState<UnitEditorScreen>
                       ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 12),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment<String>(
-                      value: 'window',
-                      label: Text('شباك نافذة'),
-                      icon: Icon(Icons.window_rounded, size: 18),
-                    ),
-                    ButtonSegment<String>(
-                      value: 'facade',
-                      label: Text('واجهة زجاجية'),
-                      icon: Icon(Icons.apartment_rounded, size: 18),
-                    ),
-                  ],
-                  selected: {state.unitType},
-                  onSelectionChanged: (sel) {
-                    final newType = sel.first;
-                    notifier.updateOptions(unitType: newType);
-                    final updatedName = ref.read(unitEditorProvider).name;
-                    if (_nameController.text != updatedName) {
-                      _nameController.text = updatedName;
-                    }
+                Builder(
+                  builder: (context) {
+                    final activeTypes =
+                        ref.watch(activeItemTypesProvider).value ??
+                        ItemTypeModel.defaults;
+                    final types = activeTypes.any((t) => t.code == state.unitType)
+                        ? activeTypes
+                        : [
+                            ...activeTypes,
+                            ItemTypeModel(
+                              id: state.unitType,
+                              code: state.unitType,
+                              nameArabic: ProjectUnit.unitTypeLabelAr(state.unitType),
+                            ),
+                          ];
+                    return DropdownButtonFormField<String>(
+                      initialValue: state.unitType,
+                      decoration: const InputDecoration(
+                        labelText: 'نوع العنصر',
+                        prefixIcon: Icon(Icons.widgets_outlined, size: 19),
+                      ),
+                      items: types
+                          .map(
+                            (t) => DropdownMenuItem<String>(
+                              value: t.code,
+                              child: Row(
+                                children: [
+                                  Icon(t.iconData, size: 18, color: AppColors.amberLight),
+                                  const SizedBox(width: 8),
+                                  Text(t.nameArabic),
+                                ],
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (newType) {
+                        if (newType == null) return;
+                        final matched = types.firstWhere((t) => t.code == newType);
+                        final linkedSystem =
+                            matched.allowedProfileSystemIds.isNotEmpty &&
+                                !matched.supportsProfileSystem(
+                                  state.projectDefaults.profileSystemId,
+                                )
+                            ? matched.allowedProfileSystemIds.first
+                            : null;
+                        notifier.updateOptions(
+                          unitType: newType,
+                          customTypeLabelAr: matched.nameArabic,
+                          profileSystemId: linkedSystem,
+                        );
+                        final updatedName = ref.read(unitEditorProvider).name;
+                        if (_nameController.text != updatedName) {
+                          _nameController.text = updatedName;
+                        }
+                      },
+                    );
                   },
                 ),
                 const SizedBox(height: 12),

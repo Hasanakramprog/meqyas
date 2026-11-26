@@ -64,6 +64,7 @@ class UnitSpecification {
       'H': heightCm,
       'N': quantity,
       'unitType': unitType,
+      'itemType': unitType,
       'glazingMode': glazingMode,
       'sharhOption': sharhOption,
       'sharhAllowance': sharhAllowance,

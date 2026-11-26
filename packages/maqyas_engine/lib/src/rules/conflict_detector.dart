@@ -44,8 +44,15 @@ class ConflictDetector {
     required List<CalculationRule> approvedRules,
   }) {
     final sameItemRules = approvedRules.where((r) {
+      final sameSystem = r.profileSystemId == candidateRule.profileSystemId ||
+          r.profileSystemId == '*' ||
+          candidateRule.profileSystemId == '*';
+      final sameItemType = r.itemTypeId == candidateRule.itemTypeId ||
+          r.itemTypeId == '*' ||
+          candidateRule.itemTypeId == '*';
       return r.id != candidateRule.id &&
-          r.profileSystemId == candidateRule.profileSystemId &&
+          sameSystem &&
+          sameItemType &&
           r.itemCode == candidateRule.itemCode &&
           r.priority == candidateRule.priority &&
           r.isApproved;
@@ -56,6 +63,11 @@ class ConflictDetector {
     }
 
     final conflicts = <RuleConflict>[];
+    final effectiveUnitTypes = <String>{
+      ...testUnitTypes,
+      if (candidateRule.itemTypeId != '*' && candidateRule.itemTypeId.isNotEmpty)
+        candidateRule.itemTypeId,
+    }.toList();
 
     for (final existing in sameItemRules) {
       UnitSpecification? conflictingSpec;
@@ -64,8 +76,11 @@ class ConflictDetector {
         if (conflictingSpec != null) break;
         for (final h in testHeights) {
           if (conflictingSpec != null) break;
-          for (final ut in testUnitTypes) {
+          for (final ut in effectiveUnitTypes) {
             if (conflictingSpec != null) break;
+            if (!candidateRule.matchesItemType(ut) || !existing.matchesItemType(ut)) {
+              continue;
+            }
             for (final gm in testGlazingModes) {
               if (conflictingSpec != null) break;
               for (final sc in testSashCounts) {

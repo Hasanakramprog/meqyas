@@ -4,10 +4,19 @@ import 'package:go_router/go_router.dart';
 import 'package:maqyas_engine/maqyas_engine.dart';
 import 'package:meqyas/app/theme/app_colors.dart';
 import 'package:meqyas/features/auth/presentation/controllers/auth_controller.dart';
+import 'package:meqyas/features/item_types/data/item_types_repository.dart';
+import 'package:meqyas/features/item_types/domain/item_type_model.dart';
 import '../data/rules_repository.dart';
 
 class AdminRulesScreen extends ConsumerStatefulWidget {
-  const AdminRulesScreen({super.key});
+  final String? initialItemTypeId;
+  final String? initialProfileSystemId;
+
+  const AdminRulesScreen({
+    super.key,
+    this.initialItemTypeId,
+    this.initialProfileSystemId,
+  });
 
   @override
   ConsumerState<AdminRulesScreen> createState() => _AdminRulesScreenState();
@@ -17,11 +26,16 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   String _selectedStatusFilter = 'all'; // 'all', 'approved', 'draft', 'archived'
+  String _selectedItemTypeFilter = 'all'; // 'all', '*', or specific itemType code
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
+    if (widget.initialItemTypeId != null &&
+        widget.initialItemTypeId!.isNotEmpty) {
+      _selectedItemTypeFilter = widget.initialItemTypeId!;
+    }
   }
 
   @override
@@ -70,10 +84,20 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
   // ===========================================================================
   Widget _buildRulesListTab(BuildContext context, bool isDark) {
     final rulesAsync = ref.watch(allAdminRulesProvider);
+    final itemTypes =
+        ref.watch(allItemTypesProvider).value ?? ItemTypeModel.defaults;
 
     return rulesAsync.when(
       data: (allRules) {
-        final filteredRules = allRules.where((r) {
+        final typeFilteredRules = allRules.where((r) {
+          if (_selectedItemTypeFilter == 'all') return true;
+          if (_selectedItemTypeFilter == '*') {
+            return r.itemTypeId == '*' || r.itemTypeId.isEmpty;
+          }
+          return r.itemTypeId == _selectedItemTypeFilter;
+        }).toList();
+
+        final filteredRules = typeFilteredRules.where((r) {
           if (_selectedStatusFilter == 'all') return true;
           return r.status.name == _selectedStatusFilter;
         }).toList();
@@ -81,6 +105,39 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
         return ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            // Item Type Filter Bar
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    label: const Text('كل الأنواع (عرض الكل)'),
+                    selected: _selectedItemTypeFilter == 'all',
+                    onSelected: (_) =>
+                        setState(() => _selectedItemTypeFilter = 'all'),
+                  ),
+                  const SizedBox(width: 6),
+                  ChoiceChip(
+                    label: const Text('مشتركة (*)'),
+                    selected: _selectedItemTypeFilter == '*',
+                    onSelected: (_) =>
+                        setState(() => _selectedItemTypeFilter = '*'),
+                  ),
+                  for (final t in itemTypes) ...[
+                    const SizedBox(width: 6),
+                    ChoiceChip(
+                      avatar: Icon(t.iconData, size: 15),
+                      label: Text(t.nameArabic),
+                      selected: _selectedItemTypeFilter == t.code,
+                      onSelected: (_) =>
+                          setState(() => _selectedItemTypeFilter = t.code),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+
             // Top action bar
             LayoutBuilder(
               builder: (context, constraints) {
@@ -90,13 +147,13 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      _buildFilterChip('الكل (${allRules.length})', 'all'),
+                      _buildFilterChip('الكل (${typeFilteredRules.length})', 'all'),
                       const SizedBox(width: 8),
-                      _buildFilterChip('معتمدة (${allRules.where((r) => r.isApproved).length})', 'approved'),
+                      _buildFilterChip('معتمدة (${typeFilteredRules.where((r) => r.isApproved).length})', 'approved'),
                       const SizedBox(width: 8),
-                      _buildFilterChip('مسودات (${allRules.where((r) => r.isDraft).length})', 'draft'),
+                      _buildFilterChip('مسودات (${typeFilteredRules.where((r) => r.isDraft).length})', 'draft'),
                       const SizedBox(width: 8),
-                      _buildFilterChip('مؤرشفة (${allRules.where((r) => r.isArchived).length})', 'archived'),
+                      _buildFilterChip('مؤرشفة (${typeFilteredRules.where((r) => r.isArchived).length})', 'archived'),
                     ],
                   ),
                 );
@@ -229,8 +286,47 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
                         ),
                       ),
                       Text(
-                        '(${rule.profileSystemId})',
+                        '(${rule.profileSystemId == '*' ? 'كل الأنظمة *' : rule.profileSystemId})',
                         style: const TextStyle(fontSize: 11, color: AppColors.slate400),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: (rule.isAccessoryRule
+                                  ? AppColors.amberLight
+                                  : AppColors.glassBlueLight)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          rule.isAccessoryRule
+                              ? 'إكسسوار (${rule.accessoryUnit})'
+                              : (rule.outputKind == 'profile' ? 'قص ألمنيوم' : rule.outputKind),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: rule.isAccessoryRule
+                                ? AppColors.amberLight
+                                : AppColors.glassBlueLight,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.success.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          rule.itemTypeId == '*' || rule.itemTypeId.isEmpty
+                              ? 'نوع: الكل (*)'
+                              : 'نوع: ${rule.itemTypeId}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.success,
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -455,16 +551,63 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
 
   Future<void> _openRuleEditorDialog(BuildContext context, CalculationRule? existingRule) async {
     final isNew = existingRule == null || existingRule.id.isEmpty;
+    final itemTypes =
+        ref.read(allItemTypesProvider).value ?? ItemTypeModel.defaults;
+    final allRules = ref.read(allAdminRulesProvider).value ?? const <CalculationRule>[];
+    final defaultItemType = existingRule?.itemTypeId ??
+        (_selectedItemTypeFilter != 'all' ? _selectedItemTypeFilter : '*');
+    final matchedDefaultType = itemTypes
+        .where((t) => t.code == defaultItemType)
+        .firstOrNull;
+    final defaultSystemId = existingRule?.profileSystemId ??
+        (widget.initialProfileSystemId != null &&
+                widget.initialProfileSystemId!.isNotEmpty
+            ? widget.initialProfileSystemId!
+            : (matchedDefaultType != null &&
+                    matchedDefaultType.allowedProfileSystemIds.isNotEmpty
+                ? matchedDefaultType.allowedProfileSystemIds.first
+                : SeedRules.system2000Beaded));
+
+    // Build unified dropdown options for Profile Systems from Firestore `profileSystems`, rules & itemTypes
+    final firestoreSystems =
+        ref.read(profileSystemsProvider).value ?? const <ProfileSystemInfo>[];
+    final systemLabels = <String, String>{
+      for (final p in firestoreSystems) p.id: p.nameArabic,
+    };
+    final availableSystems = <String>{
+      '*',
+      SeedRules.system2000Beaded,
+      defaultSystemId,
+      for (final p in firestoreSystems) p.id,
+      ...allRules
+          .map((r) => r.profileSystemId)
+          .where((id) => id.isNotEmpty),
+      for (final t in itemTypes)
+        ...t.allowedProfileSystemIds.where((id) => id.isNotEmpty),
+    }.toList();
+    availableSystems.sort((a, b) {
+      if (a == '*') return -1;
+      if (b == '*') return 1;
+      return a.compareTo(b);
+    });
+
     final nameCtrl = TextEditingController(text: existingRule?.nameArabic ?? '');
     final itemCodeCtrl = TextEditingController(text: existingRule?.itemCode ?? 'F-01');
-    final systemIdCtrl = TextEditingController(text: existingRule?.profileSystemId ?? SeedRules.system2000Beaded);
     final lengthCtrl = TextEditingController(text: existingRule?.lengthFormula ?? 'H');
     final quantityCtrl = TextEditingController(text: existingRule?.quantityFormula ?? '2');
     final conditionsCtrl = TextEditingController(text: existingRule?.conditions.join(', ') ?? '');
+    String selectedSystemId = defaultSystemId;
     String outputKind = existingRule?.outputKind ?? 'profile';
+    String itemTypeId = defaultItemType;
+    String accessoryUnit = existingRule?.accessoryUnit ?? 'piece';
     String profileType = existingRule?.profileType ?? 'frame';
     double cutAngleLeft = existingRule?.cutAngleLeft ?? 45.0;
     double cutAngleRight = existingRule?.cutAngleRight ?? 45.0;
+
+    const validOutputKinds = ['profile', 'glass_height', 'glass_width', 'accessory'];
+    if (!validOutputKinds.contains(outputKind)) {
+      outputKind = 'profile';
+    }
 
     String? validationError;
     final repo = ref.read(rulesRepositoryProvider);
@@ -483,14 +626,18 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
 
             final dummy = CalculationRule(
               id: existingRule?.id ?? 'temp',
-              profileSystemId: systemIdCtrl.text.trim(),
+              profileSystemId: selectedSystemId.isEmpty ? '*' : selectedSystemId,
+              itemTypeId: itemTypeId,
               itemCode: itemCodeCtrl.text.trim(),
               nameArabic: nameCtrl.text.trim(),
               outputKind: outputKind,
               profileType: profileType,
+              accessoryUnit: accessoryUnit,
               cutAngleLeft: cutAngleLeft,
               cutAngleRight: cutAngleRight,
-              lengthFormula: lengthCtrl.text.trim(),
+              lengthFormula: outputKind == 'accessory'
+                  ? (lengthCtrl.text.trim().isEmpty ? '0' : lengthCtrl.text.trim())
+                  : lengthCtrl.text.trim(),
               quantityFormula: quantityCtrl.text.trim(),
               conditions: conditions,
               version: existingRule?.version ?? 1,
@@ -507,7 +654,7 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
           return AlertDialog(
             title: Text(isNew ? 'إضافة مسودة قاعدة جديدة' : 'تعديل مسودة: ${existingRule.nameArabic.isNotEmpty ? existingRule.nameArabic : existingRule.itemCode}'),
             content: SizedBox(
-              width: 520,
+              width: 540,
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -517,55 +664,136 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
                         Expanded(
                           child: TextField(
                             controller: nameCtrl,
-                            decoration: const InputDecoration(labelText: 'الاسم بالعربية', hintText: 'مثال: حلق شباك سحاب', border: OutlineInputBorder()),
+                            decoration: const InputDecoration(labelText: 'الاسم بالعربية', hintText: 'مثال: حلق باب أو مفصلات', border: OutlineInputBorder()),
                             onChanged: (_) => validate(),
                           ),
                         ),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: TextField(
                             controller: itemCodeCtrl,
-                            decoration: const InputDecoration(labelText: 'كود الصنف (Item Code)', hintText: 'مثال: F-01', border: OutlineInputBorder()),
+                            decoration: const InputDecoration(labelText: 'كود الصنف', hintText: 'مثال: door_hinges', border: OutlineInputBorder()),
                             onChanged: (_) => validate(),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: outputKind,
-                            decoration: const InputDecoration(labelText: 'نوع المخرج', border: OutlineInputBorder()),
-                            items: const [
-                              DropdownMenuItem(value: 'profile', child: Text('قطاع ألمنيوم (Profile)')),
-                              DropdownMenuItem(value: 'glass', child: Text('لوح زجاج (Glass)')),
-                            ],
-                            onChanged: (val) {
-                              if (val != null) {
-                                setDialogState(() => outputKind = val);
-                                validate();
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: itemTypeId == '*' ||
+                              itemTypes.any((t) => t.code == itemTypeId)
+                          ? itemTypeId
+                          : '*',
+                      decoration: const InputDecoration(labelText: 'نوع العنصر (Item Type)', border: OutlineInputBorder()),
+                      items: [
+                        const DropdownMenuItem(value: '*', child: Text('كل الأنواع (*)', overflow: TextOverflow.ellipsis)),
+                        ...itemTypes.map(
+                          (t) => DropdownMenuItem(
+                            value: t.code,
+                            child: Text('${t.nameArabic} (${t.code})', overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            itemTypeId = val;
+                            // Auto-select this item type's linked profile system if defined
+                            final picked = itemTypes.where((t) => t.code == val).firstOrNull;
+                            if (picked != null && picked.allowedProfileSystemIds.isNotEmpty) {
+                              final firstSys = picked.allowedProfileSystemIds.first;
+                              if (!availableSystems.contains(firstSys)) {
+                                availableSystems.add(firstSys);
                               }
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: systemIdCtrl,
-                            decoration: const InputDecoration(labelText: 'نظام القطاع', border: OutlineInputBorder()),
-                            onChanged: (_) => validate(),
-                          ),
-                        ),
-                      ],
+                              selectedSystemId = firstSys;
+                            }
+                          });
+                          validate();
+                        }
+                      },
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: lengthCtrl,
-                      decoration: const InputDecoration(labelText: 'معادلة الطول (Length Formula)', border: OutlineInputBorder()),
-                      onChanged: (_) => validate(),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: availableSystems.contains(selectedSystemId)
+                          ? selectedSystemId
+                          : SeedRules.system2000Beaded,
+                      decoration: const InputDecoration(labelText: 'نظام القطاع (Profile System)', border: OutlineInputBorder()),
+                      items: availableSystems
+                          .map(
+                            (sys) => DropdownMenuItem(
+                              value: sys,
+                              child: Text(
+                                sys == '*'
+                                    ? 'كل الأنظمة (*)'
+                                    : (systemLabels[sys] != null &&
+                                            systemLabels[sys] != sys
+                                        ? '${systemLabels[sys]} ($sys)'
+                                        : sys),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() => selectedSystemId = val);
+                          validate();
+                        }
+                      },
                     ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      isExpanded: true,
+                      initialValue: outputKind,
+                      decoration: const InputDecoration(labelText: 'نوع المخرج', border: OutlineInputBorder()),
+                      items: const [
+                        DropdownMenuItem(value: 'profile', child: Text('قطاع ألمنيوم (قص)', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'glass_height', child: Text('ارتفاع الزجاج', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'glass_width', child: Text('عرض الزجاج', overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'accessory', child: Text('إكسسوار (Accessory)', overflow: TextOverflow.ellipsis)),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) {
+                          setDialogState(() {
+                            outputKind = val;
+                            if (val == 'accessory' && lengthCtrl.text.trim().isEmpty) {
+                              lengthCtrl.text = '0';
+                            }
+                          });
+                          validate();
+                        }
+                      },
+                    ),
+                    if (outputKind == 'accessory') ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: ['piece', 'meter', 'roll'].contains(accessoryUnit)
+                            ? accessoryUnit
+                            : 'piece',
+                        decoration: const InputDecoration(labelText: 'وحدة الإكسسوار', border: OutlineInputBorder()),
+                        items: const [
+                          DropdownMenuItem(value: 'piece', child: Text('قطعة (piece)')),
+                          DropdownMenuItem(value: 'meter', child: Text('متر (meter)')),
+                          DropdownMenuItem(value: 'roll', child: Text('لفة (roll)')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) {
+                            setDialogState(() => accessoryUnit = val);
+                          }
+                        },
+                      ),
+                    ],
+                    if (outputKind != 'accessory') ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: lengthCtrl,
+                        decoration: const InputDecoration(labelText: 'معادلة الطول (Length Formula)', border: OutlineInputBorder()),
+                        onChanged: (_) => validate(),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     TextField(
                       controller: quantityCtrl,
@@ -577,10 +805,45 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
                       controller: conditionsCtrl,
                       decoration: const InputDecoration(
                         labelText: 'الشروط (مفصولة بفاصلة)',
-                        hintText: 'مثال: sashCount == 2, hasScreen == true',
+                        hintText: 'مثال: H >= 200, glazingMode == \'double\'',
                         border: OutlineInputBorder(),
                       ),
                       onChanged: (_) => validate(),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final preset in const [
+                            ('الارتفاع ≥ 200', 'H >= 200'),
+                            ('العرض ≥ 120', 'W >= 120'),
+                            ('دبل زجاج', "glazingMode == 'double'"),
+                            ('زجاج مفرد', "glazingMode == 'single'"),
+                            ('مع منخل', 'hasScreen == true'),
+                            ('2 درفة', 'sashCount == 2'),
+                            ('مع كوتشوك', 'hasGasket == true'),
+                            ('سماكة 6 ملم', 'glassThicknessMm == 6'),
+                          ])
+                            ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              label: Text(
+                                '${preset.$1} (${preset.$2})',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              onPressed: () {
+                                final current = conditionsCtrl.text.trim();
+                                conditionsCtrl.text = current.isEmpty
+                                    ? preset.$2
+                                    : '$current, ${preset.$2}';
+                                validate();
+                              },
+                            ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     if (validationError != null)
@@ -604,7 +867,9 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
                           children: [
                             Icon(Icons.check_circle_outline_rounded, color: AppColors.success, size: 16),
                             SizedBox(width: 6),
-                            Text('صيغة المعادلة والشروط صالحة هندسياً', style: TextStyle(color: AppColors.success, fontSize: 12)),
+                            Expanded(
+                              child: Text('صيغة المعادلة والشروط صالحة هندسياً', style: TextStyle(color: AppColors.success, fontSize: 12)),
+                            ),
                           ],
                         ),
                       ),
@@ -626,14 +891,18 @@ class _AdminRulesScreenState extends ConsumerState<AdminRulesScreen>
 
                         final ruleToSave = CalculationRule(
                           id: existingRule?.id ?? '',
-                          profileSystemId: systemIdCtrl.text.trim(),
+                          profileSystemId: selectedSystemId.isEmpty ? '*' : selectedSystemId,
+                          itemTypeId: itemTypeId,
                           itemCode: itemCodeCtrl.text.trim(),
                           nameArabic: nameCtrl.text.trim(),
                           outputKind: outputKind,
                           profileType: profileType,
+                          accessoryUnit: accessoryUnit,
                           cutAngleLeft: cutAngleLeft,
                           cutAngleRight: cutAngleRight,
-                          lengthFormula: lengthCtrl.text.trim(),
+                          lengthFormula: outputKind == 'accessory'
+                              ? '0'
+                              : lengthCtrl.text.trim(),
                           quantityFormula: quantityCtrl.text.trim(),
                           conditions: conditions,
                           version: existingRule?.version ?? 1,

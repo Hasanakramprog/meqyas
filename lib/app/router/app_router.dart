@@ -33,6 +33,7 @@ import '../../features/suppliers/presentation/admin_suppliers_screen.dart';
 import '../../features/suppliers/presentation/suppliers_directory_screen.dart';
 import '../../features/requirements/presentation/project_requirements_screen.dart';
 import '../../features/admin/presentation/admin_users_screen.dart';
+import '../../features/item_types/presentation/admin_item_types_screen.dart';
 
 class RouterNotifier extends ChangeNotifier {
   final Ref _ref;
@@ -329,9 +330,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const AdminUsersScreen(),
           ),
           GoRoute(
+            path: 'item-types',
+            name: 'admin_item_types',
+            builder: (context, state) => const AdminItemTypesScreen(),
+          ),
+          GoRoute(
             path: 'rules',
             name: 'admin_rules',
-            builder: (context, state) => const AdminRulesScreen(),
+            builder: (context, state) => AdminRulesScreen(
+              initialItemTypeId: state.uri.queryParameters['itemTypeId'],
+              initialProfileSystemId:
+                  state.uri.queryParameters['profileSystemId'],
+            ),
           ),
           GoRoute(
             path: 'catalog',

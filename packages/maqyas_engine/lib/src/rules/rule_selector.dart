@@ -18,12 +18,18 @@ class RuleSelector {
 
   const RuleSelector(this.allRules);
 
-  /// Returns all distinct item codes with approved rules for the given profile system
-  List<String> getAvailableItemCodes({required String profileSystemId}) {
+  /// Returns all distinct item codes with approved rules for the given profile system and item type
+  List<String> getAvailableItemCodes({
+    required String profileSystemId,
+    String itemTypeId = '*',
+  }) {
     final seen = <String>{};
     final items = <String>[];
     for (final r in allRules) {
-      if (r.profileSystemId == profileSystemId && r.isApproved) {
+      final matchesSystem = r.matchesProfileSystem(profileSystemId);
+      final matchesType =
+          itemTypeId == '*' || r.matchesItemType(itemTypeId);
+      if (matchesSystem && matchesType && r.isApproved) {
         if (seen.add(r.itemCode)) {
           items.add(r.itemCode);
         }
@@ -41,9 +47,11 @@ class RuleSelector {
     final now = atTime ?? DateTime.now();
     final env = spec.toEnvironment();
 
-    // 1. Filter by profile system & itemCode
+    // 1. Filter by profile system, item type & itemCode
     final candidateRules = allRules.where((r) {
-      return r.profileSystemId == spec.profileSystemId && r.itemCode == itemCode;
+      return r.matchesProfileSystem(spec.profileSystemId) &&
+          r.matchesItemType(spec.unitType) &&
+          r.itemCode == itemCode;
     }).toList();
 
     if (candidateRules.isEmpty) {
@@ -99,6 +107,11 @@ class RuleSelector {
     }
 
     if (matchingRules.isEmpty) {
+      // Conditional accessory rules are optional: if their condition does not match
+      // this unit's dimensions/options, simply skip the accessory without blocking cuts.
+      if (approvedRules.every((r) => r.isAccessoryRule)) {
+        return const RuleSelectionResult();
+      }
       return RuleSelectionResult(
         issue: RuleIssue(
           itemCode: itemCode,
@@ -108,8 +121,18 @@ class RuleSelector {
       );
     }
 
-    // 5. Group by version/priority to select latest / highest priority
+    // 5. Sort by specificity (exact itemType > '*', exact profileSystem > '*'),
+    // then priority, then latest version
+    int specificityScore(CalculationRule r) {
+      var score = 0;
+      if (r.itemTypeId != '*' && r.itemTypeId.isNotEmpty) score += 2;
+      if (r.profileSystemId != '*' && r.profileSystemId.isNotEmpty) score += 1;
+      return score;
+    }
+
     matchingRules.sort((a, b) {
+      final specDiff = specificityScore(b).compareTo(specificityScore(a));
+      if (specDiff != 0) return specDiff;
       if (b.priority != a.priority) {
         return b.priority.compareTo(a.priority); // highest priority first
       }
@@ -117,9 +140,18 @@ class RuleSelector {
     });
 
     final topRule = matchingRules.first;
+    final topSpecificity = specificityScore(topRule);
 
-    // Check for equal-priority, equal-version conflict
-    final conflicts = matchingRules.where((r) => r.priority == topRule.priority && r.version == topRule.version && r.id != topRule.id).toList();
+    // Check for equal-specificity, equal-priority, equal-version conflict
+    final conflicts = matchingRules
+        .where(
+          (r) =>
+              specificityScore(r) == topSpecificity &&
+              r.priority == topRule.priority &&
+              r.version == topRule.version &&
+              r.id != topRule.id,
+        )
+        .toList();
     if (conflicts.isNotEmpty) {
       return RuleSelectionResult(
         issue: RuleIssue(

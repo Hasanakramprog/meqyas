@@ -95,6 +95,13 @@ class AdminDashboardScreen extends StatelessWidget {
         'route': '/dashboard/admin/users',
       },
       {
+        'title': 'إدارة أنواع العناصر (Item Types)',
+        'desc': 'إضافة وتعديل أنواع العناصر (شباك، واجهة، أبواب...) وربطها بقواعد القص والإكسسوارات',
+        'icon': Icons.widgets_outlined,
+        'color': AppColors.amberLight,
+        'route': '/dashboard/admin/item-types',
+      },
+      {
         'title': 'قواعد الحسابات الهندسية',
         'desc': 'تحرير واعتماد معادلات القطاعات والزجاج',
         'icon': Icons.rule_folder_outlined,

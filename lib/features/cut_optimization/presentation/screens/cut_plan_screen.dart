@@ -49,6 +49,7 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
     final query = (workshopId: effectiveWorkshopId, projectId: widget.projectId);
     final projectAsync = ref.watch(projectDetailProvider(query));
     final unitsAsync = ref.watch(projectUnitsProvider(query));
+    final effectiveRulesAsync = ref.watch(effectiveRulesProvider(effectiveWorkshopId));
     final optimizerAsync = ref.watch(cuttingOptimizerProvider(effectiveWorkshopId));
     final allRemnantsAsync = ref.watch(remnantsProvider(effectiveWorkshopId));
     final savedCutPlanAsync = ref.watch(savedCutPlanProvider(query));
@@ -74,13 +75,17 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
             if (units.isEmpty) {
               return const Center(child: Text('لا توجد وحدات في هذا المشروع'));
             }
-            if (allRemnantsAsync.isLoading || savedCutPlanAsync.isLoading) {
+            if (allRemnantsAsync.isLoading ||
+                savedCutPlanAsync.isLoading ||
+                effectiveRulesAsync.isLoading) {
               return const Center(child: CircularProgressIndicator());
             }
 
             final optimizer = optimizerAsync.value ?? const CutOptimizer();
             final savedPlan = savedCutPlanAsync.value;
             final allRemnants = allRemnantsAsync.value ?? [];
+            final workshopRules =
+                effectiveRulesAsync.value ?? SeedRules.getSystem2000BeadedRules();
 
             final availableRemnants = filterAvailableRemnantsForProject(
               allRemnants: allRemnants,
@@ -89,11 +94,12 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
             );
 
             // Build cut pieces from all units
+            final calcIssues = <String>[];
             final allPieces = _buildPieces(
               units,
               projectAsync.value,
-              effectiveWorkshopId,
-              ref,
+              workshopRules,
+              calcIssues,
             );
 
             final currentTotalCuts = allPieces.fold<int>(0, (acc, p) => acc + p.quantity);
@@ -202,7 +208,51 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
                     children: [
                       if (result.hasOversizedCuts)
                         OversizedCutsPanel(cuts: result.oversizedCuts, isDark: isDark),
-                      ..._buildItemGroups(result, isDark),
+                      if (allPieces.isEmpty && calcIssues.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: AppColors.warning.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppColors.warning.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Icons.info_outline_rounded,
+                                    color: AppColors.warning,
+                                    size: 18,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'سبب عدم ظهور قضبان في خطة القص:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                      color: AppColors.warning,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              for (final msg in calcIssues.take(5))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text(
+                                    '• $msg',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        )
+                      else
+                        ..._buildItemGroups(result, isDark),
                       const SizedBox(height: 80),
                     ],
                   ),
@@ -219,12 +269,9 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
   List<CutPiece> _buildPieces(
     List<ProjectUnit> units,
     Project? project,
-    String workshopId,
-    WidgetRef ref,
+    List<CalculationRule> workshopRules,
+    List<String> issuesOut,
   ) {
-    final workshopRules =
-        ref.read(effectiveRulesProvider(workshopId)).value ??
-            SeedRules.getSystem2000BeadedRules();
     final defaults = project?.defaults ?? const ProjectDefaults();
     final allPieces = <CutPiece>[];
     for (var i = 0; i < units.length; i++) {
@@ -237,6 +284,11 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
       );
       final engine = CalculatorEngine(rules: unitRules);
       final res = engine.calculate(u.toEngineSpec(defaults));
+      if (res.pieces.isEmpty && res.issues.isNotEmpty) {
+        for (final issue in res.issues) {
+          issuesOut.add('$label: ${issue.message}');
+        }
+      }
       final unitColor = normalizeProfileColor(u.effectiveColor(defaults));
       for (var copy = 1; copy <= u.quantity; copy++) {
         final tag = u.quantity > 1 ? '$label (#$copy)' : label;

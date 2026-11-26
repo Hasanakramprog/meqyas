@@ -117,7 +117,12 @@ class ProjectGeneralPropertiesCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
               onTap: () {
                 final systemRules = workshopRules
-                    .where((r) => r.profileSystemId == defaults.profileSystemId)
+                    .where(
+                      (r) =>
+                          r.profileSystemId == defaults.profileSystemId &&
+                          r.matchesItemType('window') &&
+                          !r.isAccessoryRule,
+                    )
                     .toList();
                 final effectiveBase = systemRules.isNotEmpty
                     ? systemRules

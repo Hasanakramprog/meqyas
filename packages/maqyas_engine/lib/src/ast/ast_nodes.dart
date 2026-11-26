@@ -108,8 +108,10 @@ class BinaryOpNode extends ExpressionNode {
 
       // Comparisons
       case '==':
+        if (leftVal is num && rightVal is num) return leftVal == rightVal;
         return leftVal.toString() == rightVal.toString();
       case '!=':
+        if (leftVal is num && rightVal is num) return leftVal != rightVal;
         return leftVal.toString() != rightVal.toString();
       case '>':
         _ensureNumeric(leftVal, rightVal, '>');

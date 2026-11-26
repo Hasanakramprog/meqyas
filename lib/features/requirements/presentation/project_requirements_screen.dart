@@ -160,23 +160,24 @@ class _ProjectRequirementsScreenState
           availableRemnants.map((r) => r.toRemnantStock()).toList(),
     );
 
-    final freshAl = {
+    final freshAuto = {
       for (final l in freshAutoLines)
-        if (l.category == 'aluminum') l.id: (l.requiredQty, l.note),
+        l.id: (l.category, l.requiredQty, l.note),
     };
-    final existingAl = {
+    final existingAuto = {
       for (final l in existingLines)
-        if (l.source == 'auto' && l.category == 'aluminum')
-          l.id: (l.requiredQty, l.note),
+        if (l.source == 'auto')
+          l.id: (l.category, l.requiredQty, l.note),
     };
 
-    var differs = freshAl.length != existingAl.length;
+    var differs = freshAuto.length != existingAuto.length;
     if (!differs) {
-      for (final entry in freshAl.entries) {
-        final prev = existingAl[entry.key];
+      for (final entry in freshAuto.entries) {
+        final prev = existingAuto[entry.key];
         if (prev == null ||
-            (prev.$1 - entry.value.$1).abs() > 0.001 ||
-            prev.$2 != entry.value.$2) {
+            prev.$1 != entry.value.$1 ||
+            (prev.$2 - entry.value.$2).abs() > 0.001 ||
+            prev.$3 != entry.value.$3) {
           differs = true;
           break;
         }
@@ -434,11 +435,17 @@ class _ProjectRequirementsScreenState
               units: units,
               savedCutPlan: savedCutPlan,
             );
+            final effectiveRulesAsync =
+                ref.watch(effectiveRulesProvider(workshopId));
+            final rulesSig = (effectiveRulesAsync.value ?? const [])
+                .map((r) => '${r.id}:${r.version}:${r.outputKind}')
+                .join(',');
             final remSig = remnantsSignature(availableRemnants);
             final syncSig =
-                '${project?.updatedAt.millisecondsSinceEpoch ?? 0}_${units.map((u) => '${u.id}:${u.updatedAt.millisecondsSinceEpoch}').join(',')}_$remSig';
+                '${project?.updatedAt.millisecondsSinceEpoch ?? 0}_${units.map((u) => '${u.id}:${u.updatedAt.millisecondsSinceEpoch}').join(',')}_${remSig}_$rulesSig';
             if (!_isGenerating &&
                 !allRemnantsAsync.isLoading &&
+                !effectiveRulesAsync.isLoading &&
                 units.isNotEmpty &&
                 project?.requirementsGeneratedAt != null &&
                 _lastAutoSyncedSignature != syncSig) {
@@ -654,8 +661,8 @@ class _ProjectRequirementsScreenState
     required List<CatalogItem> catalogItems,
   }) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

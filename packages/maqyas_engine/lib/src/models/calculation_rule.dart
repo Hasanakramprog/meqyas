@@ -7,7 +7,8 @@ enum RuleStatus {
 class CalculationRule {
   final String id;
   final String itemCode;
-  final String profileSystemId;
+  final String profileSystemId; // e.g. 'system_2000_beaded' or '*' (all systems)
+  final String itemTypeId; // e.g. 'window', 'facade', 'hinged_door', or '*' (all types)
   final RuleStatus status;
   final int priority;
   final int version;
@@ -19,8 +20,9 @@ class CalculationRule {
 
   // Display & manufacturing metadata
   final String nameArabic;
-  final String outputKind; // 'profile', 'glass_height', 'glass_width', 'intermediate'
+  final String outputKind; // 'profile', 'glass_height', 'glass_width', 'intermediate', 'accessory'
   final String profileType; // 'track', 'jamb', 'sash', 'screen', 'bead', 'other'
+  final String accessoryUnit; // 'piece', 'meter', 'roll' (used when outputKind == 'accessory')
   final double cutAngleLeft; // e.g. 90.0, 45.0
   final double cutAngleRight; // e.g. 90.0, 45.0
   final String? notes;
@@ -34,6 +36,7 @@ class CalculationRule {
     required this.id,
     required this.itemCode,
     required this.profileSystemId,
+    this.itemTypeId = '*',
     this.status = RuleStatus.approved,
     this.priority = 0,
     this.version = 1,
@@ -45,6 +48,7 @@ class CalculationRule {
     this.nameArabic = '',
     this.outputKind = 'profile',
     this.profileType = 'profile',
+    this.accessoryUnit = 'piece',
     this.cutAngleLeft = 90.0,
     this.cutAngleRight = 90.0,
     this.notes,
@@ -58,13 +62,33 @@ class CalculationRule {
   bool get isApproved => status == RuleStatus.approved;
   bool get isDraft => status == RuleStatus.draft;
   bool get isArchived => status == RuleStatus.archived;
+  bool get isAccessoryRule => outputKind == 'accessory';
 
-  String get ruleKey => '$profileSystemId:$itemCode';
+  bool matchesItemType(String targetItemTypeId) {
+    if (itemTypeId == targetItemTypeId) return true;
+    // Legacy wildcard ('*' or empty) applies only to built-in window/facade types
+    // so custom Admin-created item types (e.g. hinged_door) never inherit window rules.
+    final isWildcard = itemTypeId == '*' || itemTypeId.isEmpty;
+    final isBuiltInTarget =
+        targetItemTypeId == 'window' || targetItemTypeId == 'facade';
+    return isWildcard && isBuiltInTarget;
+  }
+
+  bool matchesProfileSystem(String targetProfileSystemId) {
+    return profileSystemId == '*' ||
+        profileSystemId.isEmpty ||
+        profileSystemId == targetProfileSystemId;
+  }
+
+  String get ruleKey => itemTypeId == '*' || itemTypeId.isEmpty
+      ? '$profileSystemId:$itemCode'
+      : '$profileSystemId:$itemTypeId:$itemCode';
 
   CalculationRule copyWith({
     String? id,
     String? itemCode,
     String? profileSystemId,
+    String? itemTypeId,
     RuleStatus? status,
     int? priority,
     int? version,
@@ -76,6 +100,7 @@ class CalculationRule {
     String? nameArabic,
     String? outputKind,
     String? profileType,
+    String? accessoryUnit,
     double? cutAngleLeft,
     double? cutAngleRight,
     String? notes,
@@ -89,6 +114,7 @@ class CalculationRule {
       id: id ?? this.id,
       itemCode: itemCode ?? this.itemCode,
       profileSystemId: profileSystemId ?? this.profileSystemId,
+      itemTypeId: itemTypeId ?? this.itemTypeId,
       status: status ?? this.status,
       priority: priority ?? this.priority,
       version: version ?? this.version,
@@ -100,6 +126,7 @@ class CalculationRule {
       nameArabic: nameArabic ?? this.nameArabic,
       outputKind: outputKind ?? this.outputKind,
       profileType: profileType ?? this.profileType,
+      accessoryUnit: accessoryUnit ?? this.accessoryUnit,
       cutAngleLeft: cutAngleLeft ?? this.cutAngleLeft,
       cutAngleRight: cutAngleRight ?? this.cutAngleRight,
       notes: notes ?? this.notes,
@@ -117,6 +144,7 @@ class CalculationRule {
       'ruleKey': ruleKey,
       'itemCode': itemCode,
       'profileSystemId': profileSystemId,
+      'itemTypeId': itemTypeId,
       'status': status.name,
       'priority': priority,
       'version': version,
@@ -128,6 +156,7 @@ class CalculationRule {
       'nameArabic': nameArabic,
       'outputKind': outputKind,
       'profileType': profileType,
+      'accessoryUnit': accessoryUnit,
       'cutAngleLeft': cutAngleLeft,
       'cutAngleRight': cutAngleRight,
       if (notes != null) 'notes': notes,
@@ -171,6 +200,7 @@ class CalculationRule {
       id: docId ?? (map['id'] as String? ?? ''),
       itemCode: map['itemCode'] as String? ?? '',
       profileSystemId: map['profileSystemId'] as String? ?? '',
+      itemTypeId: map['itemTypeId'] as String? ?? '*',
       status: parseStatus(map['status']),
       priority: (map['priority'] as num?)?.toInt() ?? 0,
       version: (map['version'] as num?)?.toInt() ?? 1,
@@ -182,6 +212,7 @@ class CalculationRule {
       nameArabic: map['nameArabic'] as String? ?? '',
       outputKind: map['outputKind'] as String? ?? 'profile',
       profileType: map['profileType'] as String? ?? 'profile',
+      accessoryUnit: map['accessoryUnit'] as String? ?? 'piece',
       cutAngleLeft: (map['cutAngleLeft'] as num?)?.toDouble() ?? 90.0,
       cutAngleRight: (map['cutAngleRight'] as num?)?.toDouble() ?? 90.0,
       notes: map['notes'] as String?,

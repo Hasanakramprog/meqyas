@@ -131,6 +131,36 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Item Types catalog (Admin-managed; never deleted so historical projects keep working)
+    match /itemTypes/{itemTypeId} {
+      function isValidItemType(data) {
+        return data.keys().hasAll([
+            'code',
+            'nameArabic',
+            'status',
+            'sortOrder',
+            'visibleFields',
+            'allowedProfileSystemIds'
+          ]) &&
+          data.code is string &&
+          data.code.size() > 0 &&
+          data.code.size() <= 100 &&
+          data.nameArabic is string &&
+          data.nameArabic.size() > 0 &&
+          data.nameArabic.size() <= 200 &&
+          data.status in ['active', 'hidden'] &&
+          data.sortOrder is int &&
+          data.visibleFields is list &&
+          data.visibleFields.size() <= 100 &&
+          data.allowedProfileSystemIds is list &&
+          data.allowedProfileSystemIds.size() <= 200;
+      }
+
+      allow read: if isSignedIn();
+      allow create, update: if isAdmin() && isValidItemType(request.resource.data);
+      allow delete: if false;
+    }
+
     // Suppliers & Supplier subcollections
     match /suppliers/{supplierId} {
       allow read: if isSignedIn();

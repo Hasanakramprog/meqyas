@@ -31,6 +31,7 @@ class RuleValidator {
     'hasCorners',
     'hasGasket',
     'unitType',
+    'itemType',
     'glazingMode',
     'sharhOption',
     'sharhAllowance',
@@ -58,18 +59,26 @@ class RuleValidator {
     // 1. Basic field checks
     if (rule.itemCode.trim().isEmpty) {
       addError('itemCode', 'رمز القطاع (itemCode) مطلوب ولا يمكن تركه فارغاً.');
-    } else if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(rule.itemCode.trim())) {
-      addError('itemCode', 'رمز القطاع يجب أن يحتوي فقط على أحرف إنجليزية وأرقام وعلامة _');
+    } else if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(rule.itemCode.trim())) {
+      addError('itemCode', 'رمز القطاع يجب أن يحتوي فقط على أحرف إنجليزية وأرقام وعلامة _ أو -');
     }
 
-    if (rule.nameArabic.trim().isEmpty && rule.outputKind == 'profile') {
-      addError('nameArabic', 'الاسم باللغة العربية مطلوب لقطاعات الألمنيوم.');
+    if (rule.nameArabic.trim().isEmpty &&
+        (rule.outputKind == 'profile' || rule.outputKind == 'accessory')) {
+      addError(
+        'nameArabic',
+        rule.outputKind == 'accessory'
+            ? 'الاسم باللغة العربية مطلوب للإكسسوارات.'
+            : 'الاسم باللغة العربية مطلوب لقطاعات الألمنيوم.',
+      );
     }
 
-    // 2. Validate Length Formula
+    // 2. Validate Length Formula (optional for accessory rules)
     final trimmedLength = rule.lengthFormula.trim();
     if (trimmedLength.isEmpty) {
-      addError('lengthFormula', 'معادلة حساب الطول مطلوبة.');
+      if (!rule.isAccessoryRule) {
+        addError('lengthFormula', 'معادلة حساب الطول مطلوبة.');
+      }
     } else {
       try {
         final node = ExpressionParser.parse(trimmedLength);

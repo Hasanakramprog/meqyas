@@ -349,9 +349,32 @@ class RulesRepository {
   // -------------------------------------------------------------
   // Admin Rule Operations
   // -------------------------------------------------------------
+  static String _slug(String raw) {
+    return raw
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'^system_'), '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+  }
+
+  static String buildReadableRuleId(CalculationRule rule) {
+    final sysPart = (rule.profileSystemId == '*' || rule.profileSystemId.isEmpty)
+        ? 'all'
+        : _slug(rule.profileSystemId);
+    final typePart = (rule.itemTypeId == '*' || rule.itemTypeId.isEmpty)
+        ? ''
+        : '_${_slug(rule.itemTypeId)}';
+    final codePart = _slug(rule.itemCode);
+    final prioPart = rule.priority > 0 ? '_p${rule.priority}' : '';
+    return 'rule_$sysPart${typePart}_$codePart${prioPart}_v${rule.version}';
+  }
+
   Future<String> saveDraftRule(CalculationRule rule, {String? adminUid}) async {
     final col = _firestore.collection('calculationRules');
-    final docRef = rule.id.isNotEmpty ? col.doc(rule.id) : col.doc();
+    final targetId =
+        rule.id.isNotEmpty ? rule.id : buildReadableRuleId(rule);
+    final docRef = col.doc(targetId);
     final now = FieldValue.serverTimestamp();
 
     final data = rule.toMap();
