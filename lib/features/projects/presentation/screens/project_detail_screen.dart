@@ -1,10 +1,10 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:maqyas_engine/maqyas_engine.dart';
 import 'package:meqyas/app/theme/app_colors.dart';
+import 'package:meqyas/core/widgets/motion/staggered_entrance.dart';
 import 'package:meqyas/features/auth/presentation/controllers/auth_controller.dart';
 
 import '../../../../features/item_types/data/item_types_repository.dart';
@@ -13,9 +13,7 @@ import '../../../../features/rules/data/rules_repository.dart';
 import '../../data/projects_repository.dart';
 import '../../domain/models/project.dart';
 import '../../domain/models/project_unit.dart';
-
 import '../widgets/project_deductions_sheet.dart';
-
 import '../widgets/project_general_properties_card.dart';
 import '../widgets/project_stepper_bar.dart';
 import '../widgets/unit_accessories_mesh_section.dart';
@@ -119,6 +117,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
     final query = (workshopId: workshopId, projectId: widget.projectId);
     final projectAsync = ref.watch(projectDetailProvider(query));
     final unitsAsync = ref.watch(projectUnitsProvider(query));
+    final units = unitsAsync.value ?? const <ProjectUnit>[];
 
     return Scaffold(
       appBar: AppBar(
@@ -137,10 +136,10 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
         ),
       ),
       body: unitsAsync.when(
-        data: (units) {
+        data: (loadedUnits) {
           return _buildStep1Content(
             context,
-            units,
+            loadedUnits,
             workshopId,
             isDark,
             projectAsync.value,
@@ -148,6 +147,93 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (err, _) => Center(child: Text('خطأ في تحميل العناصر: $err')),
+      ),
+      bottomNavigationBar: units.isNotEmpty
+          ? _buildStickyBottomBar(context, units, workshopId, isDark)
+          : null,
+    );
+  }
+
+  Widget _buildStickyBottomBar(
+    BuildContext context,
+    List<ProjectUnit> units,
+    String workshopId,
+    bool isDark,
+  ) {
+    final incompleteCount =
+        units.where((u) => u.widthCm <= 0 || u.heightCm <= 0).length;
+    final totalPieces = units.fold<int>(0, (sum, u) => sum + u.quantity);
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+        decoration: BoxDecoration(
+          color: isDark ? AppColors.darkSurface : Colors.white,
+          border: Border(
+            top: BorderSide(
+              color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '$totalPieces وحدة في المشروع',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                    Text(
+                      incompleteCount > 0
+                          ? '$incompleteCount عنصر بانتظار إدخال القياس'
+                          : 'جميع القياسات جاهزة للمراجعة',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: incompleteCount > 0
+                            ? AppColors.amberLight
+                            : AppColors.success,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.amberPrimary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                ),
+                icon: const Icon(Icons.fact_check_rounded, size: 18),
+                label: const Text(
+                  'مراجعة البضاعة',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+                onPressed: () {
+                  context.push(
+                    '/dashboard/owner/projects/${widget.projectId}/requirements?workshopId=$workshopId',
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -166,192 +252,230 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
     final defaults = project?.defaults ?? const ProjectDefaults();
     final selectableItemTypes =
         ref.watch(activeItemTypesProvider).value ?? ItemTypeModel.defaults;
+    final allItemTypes =
+        ref.watch(allItemTypesProvider).value ?? ItemTypeModel.defaults;
+    final itemTypeMap = {for (final t in allItemTypes) t.code: t};
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        // 1. General Project Properties Card ("الخصائص العامة للمشروع")
-        ProjectGeneralPropertiesCard(
-          defaults: defaults,
-          workshopRules: effectiveRules,
-          onChanged: (updatedDefaults) {
-            ref
-                .read(projectsRepositoryProvider)
-                .updateProjectDefaults(
-                  workshopId,
-                  widget.projectId,
-                  updatedDefaults,
-                );
-          },
-        ),
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 920),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+          children: [
+            // 1. Collapsible General Project Properties Card
+            ProjectGeneralPropertiesCard(
+              key: ValueKey('props_${units.isEmpty}'),
+              defaults: defaults,
+              workshopRules: effectiveRules,
+              initiallyExpanded: units.isEmpty,
+              onChanged: (updatedDefaults) {
+                ref
+                    .read(projectsRepositoryProvider)
+                    .updateProjectDefaults(
+                      workshopId,
+                      widget.projectId,
+                      updatedDefaults,
+                    );
+              },
+            ),
 
-        const SizedBox(height: 16),
+            const SizedBox(height: 16),
 
-        // 2. Dynamic Add Item Type Dropdown (populated from Admin-managed Item Types)
-        Directionality(
-          textDirection: TextDirection.rtl,
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'عناصر المشروع (${units.length})',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              PopupMenuButton<ItemTypeModel>(
-                tooltip: 'اختيار نوع العنصر لإضافته',
-                onSelected: (selectedType) {
-                  final preferredSystem =
-                      selectedType.allowedProfileSystemIds.isNotEmpty &&
-                          !selectedType.supportsProfileSystem(
-                            defaults.profileSystemId,
-                          )
-                      ? selectedType.allowedProfileSystemIds.first
-                      : null;
-                  _addNewItemOfType(
-                    workshopId: workshopId,
-                    unitType: selectedType.code,
-                    customTypeLabelAr: selectedType.nameArabic,
-                    preferredProfileSystemId: preferredSystem,
-                    hasScreenByDefault: selectedType.visibleFields.contains(
-                      'hasScreen',
-                    ),
-                    defaults: defaults,
-                    existingUnits: units,
-                  );
-                },
-                itemBuilder: (context) => selectableItemTypes
-                    .map(
-                      (itemType) => PopupMenuItem<ItemTypeModel>(
-                        value: itemType,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              itemType.iconData,
-                              size: 18,
-                              color: AppColors.amberLight,
-                            ),
-                            const SizedBox(width: 10),
-                            Text(
-                              'إضافة ${itemType.nameArabic}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                          ],
+            // 2. Section Header + Dynamic Add Item Dropdown
+            Directionality(
+              textDirection: TextDirection.rtl,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'عناصر المشروع (${units.length})',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
+                        if (units.isNotEmpty)
+                          Text(
+                            'أدخل العرض والارتفاع لكل عنصر — الحفظ تلقائي',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: isDark
+                                  ? AppColors.slate400
+                                  : AppColors.slate500,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  PopupMenuButton<ItemTypeModel>(
+                    tooltip: 'اختيار نوع العنصر لإضافته',
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    onSelected: (selectedType) {
+                      final preferredSystem =
+                          selectedType.allowedProfileSystemIds.isNotEmpty &&
+                              !selectedType.supportsProfileSystem(
+                                defaults.profileSystemId,
+                              )
+                          ? selectedType.allowedProfileSystemIds.first
+                          : null;
+                      _addNewItemOfType(
+                        workshopId: workshopId,
+                        unitType: selectedType.code,
+                        customTypeLabelAr: selectedType.nameArabic,
+                        preferredProfileSystemId: preferredSystem,
+                        hasScreenByDefault: selectedType.visibleFields.contains(
+                          'hasScreen',
+                        ),
+                        defaults: defaults,
+                        existingUnits: units,
+                      );
+                    },
+                    itemBuilder: (context) => selectableItemTypes
+                        .map(
+                          (itemType) => PopupMenuItem<ItemTypeModel>(
+                            value: itemType,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  itemType.iconData,
+                                  size: 18,
+                                  color: AppColors.amberLight,
+                                ),
+                                const SizedBox(width: 10),
+                                Text(
+                                  'إضافة ${itemType.nameArabic}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 15,
+                        vertical: 11,
                       ),
-                    )
-                    .toList(),
+                      decoration: BoxDecoration(
+                        color: AppColors.amberPrimary,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.add_rounded, size: 19, color: Colors.white),
+                          SizedBox(width: 5),
+                          Text(
+                            'إضافة عنصر',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          SizedBox(width: 3),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            // 3. Empty State or Staggered Unit Cards
+            if (units.isEmpty)
+              StaggeredEntrance(
+                index: 0,
                 child: Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 11,
+                    horizontal: 24,
+                    vertical: 34,
                   ),
                   decoration: BoxDecoration(
-                    color: AppColors.amberPrimary,
-                    borderRadius: BorderRadius.circular(10),
+                    color: isDark ? AppColors.darkCard : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: isDark
+                          ? AppColors.darkBorder
+                          : const Color(0xFFE2E8F0),
+                    ),
                   ),
-                  child: const Row(
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.add_rounded, size: 19, color: Colors.white),
-                      SizedBox(width: 6),
-                      Text(
-                        'إضافة عنصر',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5,
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.amberPrimary.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.straighten_rounded,
+                          size: 36,
+                          color: AppColors.amberLight,
                         ),
                       ),
-                      SizedBox(width: 4),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 19,
-                        color: Colors.white,
+                      const SizedBox(height: 14),
+                      Text(
+                        'لا توجد عناصر مضافة في هذا المشروع بعد',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'اضغط «+ إضافة عنصر» بالأعلى لاختيار نوع العنصر (شباك، واجهة، باب...) وإدخال قياساته.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppColors.slate400,
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ),
-            ],
-          ),
+              )
+            else
+              for (var i = 0; i < units.length; i++)
+                StaggeredEntrance(
+                  key: ValueKey('stagger_${units[i].id}'),
+                  index: i,
+                  child: _ProjectUnitInlineCard(
+                    key: ValueKey(units[i].id),
+                    unit: units[i],
+                    itemType: itemTypeMap[units[i].unitType],
+                    workshopId: workshopId,
+                    defaults: defaults,
+                    workshopRules: effectiveRules,
+                  ),
+                ),
+          ],
         ),
-
-        const SizedBox(height: 12),
-
-        if (units.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-            decoration: BoxDecoration(
-              color: isDark ? AppColors.darkCard : Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0),
-              ),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.crop_free_rounded,
-                  size: 48,
-                  color: isDark ? AppColors.slate600 : AppColors.slate400,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'لا توجد عناصر مضافة في هذا المشروع بعد',
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'اضغط «إضافة عنصر» لاختيار نوع العنصر من القائمة وإدخال قياساته.',
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: AppColors.slate400,
-                  ),
-                ),
-              ],
-            ),
-          )
-        else ...[
-          for (final u in units)
-            _ProjectUnitInlineCard(
-              key: ValueKey(u.id),
-              unit: u,
-              workshopId: workshopId,
-              defaults: defaults,
-              workshopRules: effectiveRules,
-            ),
-          const SizedBox(height: 8),
-          ElevatedButton.icon(
-            icon: const Icon(Icons.fact_check_rounded),
-            label: const Text('التالي: الانتقال إلى 2 · مراجعة البضاعة'),
-            onPressed: () {
-              context.push(
-                '/dashboard/owner/projects/${widget.projectId}/requirements?workshopId=$workshopId',
-              );
-            },
-          ),
-        ],
-      ],
+      ),
     );
   }
 }
 
-/// Inline editable item card for Step 1 ("1 · القياسات").
-/// Starts with width = 0 and height = 0 when newly added, inherits [ProjectDefaults]
-/// automatically, and lets the user customize properties for this specific item or
-/// reset back to the project defaults with one tap.
+/// Zero-overflow, thumb-friendly inline editable item card for Step 1 ("1 · القياسات").
 class _ProjectUnitInlineCard extends ConsumerStatefulWidget {
   final ProjectUnit unit;
+  final ItemTypeModel? itemType;
   final String workshopId;
   final ProjectDefaults defaults;
   final List<CalculationRule> workshopRules;
@@ -359,6 +483,7 @@ class _ProjectUnitInlineCard extends ConsumerStatefulWidget {
   const _ProjectUnitInlineCard({
     super.key,
     required this.unit,
+    required this.itemType,
     required this.workshopId,
     required this.defaults,
     required this.workshopRules,
@@ -490,16 +615,140 @@ class _ProjectUnitInlineCardState
 
   Future<void> _resetAllToDefaults() async {
     final d = widget.defaults;
+    final it = widget.itemType;
+    final preferredSystem =
+        (it != null &&
+            it.allowedProfileSystemIds.isNotEmpty &&
+            !it.supportsProfileSystem(d.profileSystemId))
+        ? it.allowedProfileSystemIds.first
+        : d.profileSystemId;
+    final nextOverrides = <String, dynamic>{
+      if (preferredSystem != d.profileSystemId)
+        'profileSystemId': preferredSystem,
+    };
     await _saveUpdatedUnit(
       widget.unit.copyWith(
-        overrides: const {},
+        overrides: nextOverrides,
         glazingMode: d.glazingMode,
-        profileSystemId: d.profileSystemId,
+        profileSystemId: preferredSystem,
         color: d.color,
         glassType: d.glassType,
         glassThicknessMm: d.glassThicknessMm,
         hasGasket: d.hasGasket,
       ),
+    );
+  }
+
+  List<ProfileSystemInfo> _resolveProfileSystemOptions(
+    List<ProfileSystemInfo> allSystems,
+    String effProfileSystemId,
+  ) {
+    final byId = <String, ProfileSystemInfo>{
+      for (final s in allSystems) s.id: s,
+    };
+    // Ensure built-in defaults are always known
+    byId.putIfAbsent(
+      'system_2000_beaded',
+      () => const ProfileSystemInfo(
+        id: 'system_2000_beaded',
+        nameArabic: 'نظام 2000 بحاجب (دبل)',
+      ),
+    );
+    byId.putIfAbsent(
+      'system_2000_single',
+      () => const ProfileSystemInfo(
+        id: 'system_2000_single',
+        nameArabic: 'نظام 2000 مفرد',
+      ),
+    );
+    // Include any profile systems referenced by this item type or its rules
+    final it = widget.itemType;
+    if (it != null) {
+      for (final id in it.allowedProfileSystemIds) {
+        if (id != '*' && id.trim().isNotEmpty) {
+          byId.putIfAbsent(
+            id,
+            () => ProfileSystemInfo(id: id, nameArabic: id),
+          );
+        }
+      }
+    }
+    for (final r in widget.workshopRules) {
+      if (r.matchesItemType(widget.unit.unitType) &&
+          r.profileSystemId != '*' &&
+          r.profileSystemId.trim().isNotEmpty) {
+        byId.putIfAbsent(
+          r.profileSystemId,
+          () => ProfileSystemInfo(
+            id: r.profileSystemId,
+            nameArabic: r.profileSystemId,
+          ),
+        );
+      }
+    }
+    if (effProfileSystemId.trim().isNotEmpty) {
+      byId.putIfAbsent(
+        effProfileSystemId,
+        () => ProfileSystemInfo(
+          id: effProfileSystemId,
+          nameArabic: effProfileSystemId,
+        ),
+      );
+    }
+
+    final allowed = it?.allowedProfileSystemIds ?? const <String>[];
+    final hasRestriction =
+        allowed.isNotEmpty && !allowed.contains('*');
+    final options = byId.values.where((s) {
+      if (!s.active && s.id != effProfileSystemId) return false;
+      if (hasRestriction) {
+        return allowed.contains(s.id) || s.id == effProfileSystemId;
+      }
+      return true;
+    }).toList();
+    return options;
+  }
+
+  void _openUnitDeductions(
+    BuildContext context, {
+    required List<ProfileSystemInfo> allSystems,
+  }) {
+    final u = widget.unit;
+    final d = widget.defaults;
+    final unitProfileSystemId = u.effectiveProfileSystemId(d);
+    final systemLabel = allSystems
+            .where((s) => s.id == unitProfileSystemId)
+            .map((s) => s.nameArabic)
+            .firstOrNull ??
+        unitProfileSystemId;
+    final projectEffectiveRules =
+        ProjectUnit.resolveEffectiveRules(
+          widget.workshopRules,
+          projectDefaults: d,
+        )
+            .where(
+              (r) =>
+                  r.matchesProfileSystem(unitProfileSystemId) &&
+                  r.matchesItemType(u.unitType) &&
+                  !r.isAccessoryRule,
+            )
+            .toList();
+    ProjectDeductionsSheet.show(
+      context: context,
+      title: 'تعديل التخسيمات لـ "${u.name}"',
+      subtitle:
+          'تطبق هذه التخسيمات على هذا العنصر فقط (النظام: $systemLabel)، ويمكنك استرجاع الافتراضي بضغطة زر.',
+      baseRules: projectEffectiveRules,
+      currentOverrides: u.unitRuleOverrides,
+      onSave: (newOverrides) async {
+        final nextOverrides = Map<String, dynamic>.from(u.overrides);
+        if (newOverrides.isEmpty) {
+          nextOverrides.remove('ruleOverrides');
+        } else {
+          nextOverrides['ruleOverrides'] = newOverrides;
+        }
+        await _saveUpdatedUnit(u.copyWith(overrides: nextOverrides));
+      },
     );
   }
 
@@ -509,494 +758,876 @@ class _ProjectUnitInlineCardState
     final u = widget.unit;
     final d = widget.defaults;
     final isCustomized = u.hasAnyOverrides;
+    final needsDimensions = u.widthCm <= 0 || u.heightCm <= 0;
+    final isBuiltInWindowOrFacade =
+        u.unitType == 'window' || u.unitType == 'facade';
+    final showSashCount =
+        widget.itemType?.visibleFields.contains('sashCount') ??
+        isBuiltInWindowOrFacade;
+    final showScreenField =
+        widget.itemType?.visibleFields.contains('hasScreen') ??
+        isBuiltInWindowOrFacade;
 
     final effGlazing = u.effectiveGlazingMode(d);
+    final effProfileSystemId = u.effectiveProfileSystemId(d);
     final effColor = u.effectiveColor(d);
     final effGlass = u.effectiveGlassType(d);
     final effThick = u.effectiveGlassThicknessMm(d);
     final effGasket = u.effectiveHasGasket(d);
 
-    final borderColor = isCustomized
-        ? AppColors.amberPrimary.withValues(alpha: 0.65)
-        : (isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0));
+    final allProfileSystems =
+        ref.watch(profileSystemsProvider).value ?? const <ProfileSystemInfo>[];
+    final profileSystemOptions = _resolveProfileSystemOptions(
+      allProfileSystems,
+      effProfileSystemId,
+    );
+    final effProfileSystemLabel = profileSystemOptions
+            .where((s) => s.id == effProfileSystemId)
+            .map((s) => s.nameArabic)
+            .firstOrNull ??
+        effProfileSystemId;
+
+    final borderColor = needsDimensions
+        ? AppColors.amberLight.withValues(alpha: 0.55)
+        : (isCustomized
+              ? AppColors.glassBlueLight.withValues(alpha: 0.55)
+              : (isDark ? AppColors.darkBorder : const Color(0xFFE2E8F0)));
+
+    final itemIcon =
+        widget.itemType?.iconData ??
+        (u.unitType == 'facade'
+            ? Icons.view_column_rounded
+            : Icons.window_rounded);
 
     return Directionality(
       textDirection: TextDirection.rtl,
-      child: Container(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: isDark ? AppColors.darkCard : Colors.white,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(
             color: borderColor,
-            width: isCustomized ? 1.4 : 1.0,
+            width: needsDimensions || isCustomized ? 1.3 : 1.0,
           ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Header Row: Icon + Name + Default/Custom Badge + Reset + Customize + Delete
+            // ── Header Row (Zero Overflow on any screen width) ──────────
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
+                  width: 38,
+                  height: 38,
                   decoration: BoxDecoration(
-                    color: AppColors.glassBlue.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
+                    color: (needsDimensions
+                            ? AppColors.amberLight
+                            : AppColors.glassBlueLight)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    u.unitType == 'facade'
-                        ? Icons.apartment_rounded
-                        : Icons.window_rounded,
+                    itemIcon,
                     size: 20,
-                    color: AppColors.glassBlueLight,
+                    color: needsDimensions
+                        ? AppColors.amberLight
+                        : AppColors.glassBlueLight,
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Flexible(
-                        child: Text(
-                          u.name,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
+                      Text(
+                        u.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isCustomized
-                              ? AppColors.amberPrimary.withValues(alpha: 0.16)
-                              : AppColors.slate400.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          isCustomized ? 'مخصص ✎' : 'افتراضي المشروع',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
+                      const SizedBox(height: 2),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          _MiniStatusTag(
+                            label: isCustomized ? 'مخصص' : 'افتراضي المشروع',
                             color: isCustomized
-                                ? AppColors.amberPrimary
+                                ? AppColors.accentText(isDark)
                                 : AppColors.slate400,
                           ),
-                        ),
+                          if (effProfileSystemId != d.profileSystemId)
+                            _MiniStatusTag(
+                              label: effProfileSystemLabel,
+                              color: AppColors.glassBlueLight,
+                            ),
+                          if (needsDimensions)
+                            const _MiniStatusTag(
+                              label: 'أدخل القياس',
+                              color: AppColors.amberLight,
+                            ),
+                        ],
                       ),
                     ],
                   ),
                 ),
-                if (isCustomized)
-                  TextButton.icon(
-                    onPressed: _resetAllToDefaults,
-                    icon: const Icon(Icons.restore_rounded, size: 16),
-                    label: const Text(
-                      'استرجاع الافتراضي',
-                      style: TextStyle(fontSize: 11),
-                    ),
-                  ),
-                TextButton.icon(
-                  onPressed: () => setState(
-                    () => _showCustomProperties = !_showCustomProperties,
-                  ),
+                PopupMenuButton<String>(
+                  tooltip: 'خيارات العنصر',
+                  padding: EdgeInsets.zero,
                   icon: Icon(
-                    _showCustomProperties
-                        ? Icons.expand_less_rounded
-                        : Icons.tune_rounded,
-                    size: 16,
+                    Icons.more_horiz_rounded,
+                    color: isDark ? AppColors.slate300 : AppColors.slate600,
                   ),
-                  label: Text(
-                    _showCustomProperties ? 'إخفاء التخصيص' : 'تخصيص الخصائص',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'حذف العنصر',
-                  icon: const Icon(
-                    Icons.delete_outline_rounded,
-                    color: AppColors.error,
-                    size: 20,
-                  ),
-                  onPressed: () async {
-                    await ref
-                        .read(projectsRepositoryProvider)
-                        .deleteUnit(widget.workshopId, u.projectId, u.id);
+                  onSelected: (action) async {
+                    if (action == 'customize') {
+                      setState(
+                        () => _showCustomProperties = !_showCustomProperties,
+                      );
+                    } else if (action == 'deductions') {
+                      _openUnitDeductions(
+                        context,
+                        allSystems: profileSystemOptions,
+                      );
+                    } else if (action == 'reset') {
+                      await _resetAllToDefaults();
+                    } else if (action == 'delete') {
+                      await ref
+                          .read(projectsRepositoryProvider)
+                          .deleteUnit(widget.workshopId, u.projectId, u.id);
+                    }
                   },
+                  itemBuilder: (context) => [
+                    PopupMenuItem(
+                      value: 'customize',
+                      child: Row(
+                        children: [
+                          const Icon(Icons.tune_rounded, size: 18),
+                          const SizedBox(width: 8),
+                          Text(
+                            _showCustomProperties
+                                ? 'إخفاء الخصائص'
+                                : 'تخصيص الخصائص',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'deductions',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.straighten_rounded,
+                            size: 18,
+                            color: AppColors.amberLight,
+                          ),
+                          SizedBox(width: 8),
+                          Text('تعديل التخسيمات'),
+                        ],
+                      ),
+                    ),
+                    if (isCustomized)
+                      const PopupMenuItem(
+                        value: 'reset',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.restore_rounded,
+                              size: 18,
+                              color: AppColors.glassBlueLight,
+                            ),
+                            SizedBox(width: 8),
+                            Text('استرجاع الافتراضي'),
+                          ],
+                        ),
+                      ),
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: AppColors.error,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'حذف العنصر',
+                            style: TextStyle(color: AppColors.error),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
+            ),
+
+            const SizedBox(height: 12),
+
+            // ── Responsive Thumb-Friendly Dimensions Section ────────────
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isWide = constraints.maxWidth >= 520;
+
+                final widthField = TextField(
+                  controller: _widthCtrl,
+                  focusNode: _widthFocus,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onTap: () {
+                    if (_widthCtrl.text == '0') {
+                      _widthCtrl.selection = TextSelection(
+                        baseOffset: 0,
+                        extentOffset: _widthCtrl.text.length,
+                      );
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'العرض',
+                    suffixText: 'سم',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    enabledBorder: u.widthCm <= 0
+                        ? OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: AppColors.amberLight.withValues(alpha: 0.6),
+                            ),
+                          )
+                        : null,
+                  ),
+                  onChanged: (val) {
+                    final w = double.tryParse(val.trim());
+                    if (w != null && w >= 0) {
+                      final base = _pendingSaveUnit ?? u;
+                      _scheduleSaveUnit(base.copyWith(widthCm: w));
+                    }
+                  },
+                  onEditingComplete: _flushPendingSave,
+                );
+
+                final heightField = TextField(
+                  controller: _heightCtrl,
+                  focusNode: _heightFocus,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  onTap: () {
+                    if (_heightCtrl.text == '0') {
+                      _heightCtrl.selection = TextSelection(
+                        baseOffset: 0,
+                        extentOffset: _heightCtrl.text.length,
+                      );
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText: 'الارتفاع',
+                    suffixText: 'سم',
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    enabledBorder: u.heightCm <= 0
+                        ? OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(
+                              color: AppColors.amberLight.withValues(alpha: 0.6),
+                            ),
+                          )
+                        : null,
+                  ),
+                  onChanged: (val) {
+                    final h = double.tryParse(val.trim());
+                    if (h != null && h >= 0) {
+                      final base = _pendingSaveUnit ?? u;
+                      _scheduleSaveUnit(base.copyWith(heightCm: h));
+                    }
+                  },
+                  onEditingComplete: _flushPendingSave,
+                );
+
+                final qtyStepper = _CompactQuantityStepper(
+                  label: 'العدد',
+                  value: u.quantity,
+                  isDark: isDark,
+                  onChanged: (q) => _saveUpdatedUnit(u.copyWith(quantity: q)),
+                );
+
+                final sashField = DropdownButtonFormField<int>(
+                  isExpanded: true,
+                  initialValue: [2, 3, 4].contains(u.sashCount)
+                      ? u.sashCount
+                      : 2,
+                  decoration: const InputDecoration(
+                    labelText: 'عدد الدرف',
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 11,
+                    ),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 2, child: Text('2 درفة')),
+                    DropdownMenuItem(value: 3, child: Text('3 درف')),
+                    DropdownMenuItem(value: 4, child: Text('4 درف')),
+                  ],
+                  onChanged: (s) {
+                    if (s != null) {
+                      _saveUpdatedUnit(u.copyWith(sashCount: s));
+                    }
+                  },
+                );
+
+                if (isWide) {
+                  return Row(
+                    children: [
+                      Expanded(flex: 3, child: widthField),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 3, child: heightField),
+                      const SizedBox(width: 8),
+                      Expanded(flex: 3, child: qtyStepper),
+                      if (showSashCount) ...[
+                        const SizedBox(width: 8),
+                        Expanded(flex: 2, child: sashField),
+                      ],
+                    ],
+                  );
+                }
+
+                // Mobile 2x2 clean grid — generous tap targets, zero squeezing
+                return Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: widthField),
+                        const SizedBox(width: 10),
+                        Expanded(child: heightField),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(child: qtyStepper),
+                        if (showSashCount) ...[
+                          const SizedBox(width: 10),
+                          Expanded(child: sashField),
+                        ],
+                      ],
+                    ),
+                  ],
+                );
+              },
             ),
 
             const SizedBox(height: 10),
 
-            // Dimensions Row: العرض (starts at 0), الارتفاع (starts at 0), العدد, عدد الدرف, منخل
-            Row(
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _widthCtrl,
-                    focusNode: _widthFocus,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+            // ── Subtle Expand/Collapse Footer Bar ───────────────────────
+            InkWell(
+              borderRadius: BorderRadius.circular(9),
+              onTap: () => setState(
+                () => _showCustomProperties = !_showCustomProperties,
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? AppColors.darkSurface.withValues(alpha: 0.7)
+                      : AppColors.lightCard,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 15,
+                      color: isCustomized
+                          ? AppColors.amberLight
+                          : (isDark ? AppColors.slate400 : AppColors.slate600),
                     ),
-                    onTap: () {
-                      if (_widthCtrl.text == '0') {
-                        _widthCtrl.selection = TextSelection(
-                          baseOffset: 0,
-                          extentOffset: _widthCtrl.text.length,
-                        );
-                      }
-                    },
-                    decoration: const InputDecoration(
-                      labelText: 'العرض (سم)',
-                      suffixText: 'سم',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        _showCustomProperties
+                            ? 'إخفاء خيارات التخصيص'
+                            : 'تخصيص الخصائص والتخسيمات',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: isCustomized
+                              ? AppColors.amberLight
+                              : (isDark
+                                    ? AppColors.slate300
+                                    : AppColors.slate700),
+                        ),
                       ),
                     ),
-                    onChanged: (val) {
-                      final w = double.tryParse(val.trim());
-                      if (w != null && w >= 0) {
-                        final base = _pendingSaveUnit ?? u;
-                        _scheduleSaveUnit(base.copyWith(widthCm: w));
-                      }
-                    },
-                    onEditingComplete: _flushPendingSave,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 3,
-                  child: TextField(
-                    controller: _heightCtrl,
-                    focusNode: _heightFocus,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    onTap: () {
-                      if (_heightCtrl.text == '0') {
-                        _heightCtrl.selection = TextSelection(
-                          baseOffset: 0,
-                          extentOffset: _heightCtrl.text.length,
-                        );
-                      }
-                    },
-                    decoration: const InputDecoration(
-                      labelText: 'الارتفاع (سم)',
-                      suffixText: 'سم',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
+                    AnimatedRotation(
+                      turns: _showCustomProperties ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: isDark ? AppColors.slate400 : AppColors.slate600,
                       ),
                     ),
-                    onChanged: (val) {
-                      final h = double.tryParse(val.trim());
-                      if (h != null && h >= 0) {
-                        final base = _pendingSaveUnit ?? u;
-                        _scheduleSaveUnit(base.copyWith(heightCm: h));
-                      }
-                    },
-                    onEditingComplete: _flushPendingSave,
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<int>(
-                    isExpanded: true,
-                    initialValue: u.quantity,
-                    decoration: const InputDecoration(
-                      labelText: 'العدد',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 8,
-                      ),
-                    ),
-                    items: List.generate(20, (i) => i + 1)
-                        .map(
-                          (q) => DropdownMenuItem(value: q, child: Text('$q')),
-                        )
-                        .toList(),
-                    onChanged: (q) {
-                      if (q != null) {
-                        _saveUpdatedUnit(u.copyWith(quantity: q));
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<int>(
-                    isExpanded: true,
-                    initialValue: u.sashCount,
-                    decoration: const InputDecoration(
-                      labelText: 'الدرف',
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 8,
-                      ),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 2, child: Text('2')),
-                      DropdownMenuItem(value: 3, child: Text('3')),
-                      DropdownMenuItem(value: 4, child: Text('4')),
-                    ],
-                    onChanged: (s) {
-                      if (s != null) {
-                        _saveUpdatedUnit(u.copyWith(sashCount: s));
-                      }
-                    },
-                  ),
-                ),
-              ],
+              ),
             ),
 
-            // Expandable Per-Item Customization Section
-            if (_showCustomProperties) ...[
-              const Divider(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: _InlineOverrideDropdown<String>(
-                      label: 'ألمنيوم العنصر',
-                      isOverridden: u.isFieldOverridden('glazingMode'),
-                      onReset: () => _resetSingleField('glazingMode'),
-                      value: effGlazing == 'single' ? 'single' : 'double',
-                      items: const [
-                        DropdownMenuItem(value: 'double', child: Text('دبل')),
-                        DropdownMenuItem(
-                          value: 'single',
-                          child: Text('عادي (مفرد)'),
+            // ── Smoothly Animated Per-Item Customization Section ────────
+            AnimatedSize(
+              duration: const Duration(milliseconds: 230),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              child: _showCustomProperties
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 12),
+                        // Dynamic Profile System selector (built-in + custom Admin systems)
+                        _InlineOverrideDropdown<String>(
+                          label: 'نظام البروفيل',
+                          isOverridden:
+                              u.isFieldOverridden('profileSystemId') ||
+                              effProfileSystemId != d.profileSystemId,
+                          onReset: () async {
+                            final nextOverrides =
+                                Map<String, dynamic>.from(u.overrides)
+                                  ..remove('profileSystemId');
+                            await _saveUpdatedUnit(
+                              u.copyWith(
+                                overrides: nextOverrides,
+                                profileSystemId: d.profileSystemId,
+                              ),
+                            );
+                          },
+                          value: effProfileSystemId,
+                          items: profileSystemOptions
+                              .map(
+                                (s) => DropdownMenuItem<String>(
+                                  value: s.id,
+                                  child: Text(
+                                    s.nameArabic,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) async {
+                            if (val == null) return;
+                            final nextOverrides =
+                                Map<String, dynamic>.from(u.overrides);
+                            if (val == d.profileSystemId) {
+                              nextOverrides.remove('profileSystemId');
+                            } else {
+                              nextOverrides['profileSystemId'] = val;
+                            }
+                            await _saveUpdatedUnit(
+                              u.copyWith(
+                                overrides: nextOverrides,
+                                profileSystemId: val,
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _InlineOverrideDropdown<String>(
+                                label: 'ألمنيوم العنصر',
+                                isOverridden: u.isFieldOverridden(
+                                  'glazingMode',
+                                ),
+                                onReset: () => _resetSingleField('glazingMode'),
+                                value: effGlazing == 'single'
+                                    ? 'single'
+                                    : 'double',
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'double',
+                                    child: Text('دبل'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'single',
+                                    child: Text('عادي (مفرد)'),
+                                  ),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    _setFieldOverride(
+                                      'glazingMode',
+                                      val,
+                                      d.glazingMode,
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _InlineOverrideDropdown<String>(
+                                label: 'لون العنصر',
+                                isOverridden: u.isFieldOverridden('color'),
+                                onReset: () => _resetSingleField('color'),
+                                value:
+                                    ProjectGeneralPropertiesCard.colorOptions
+                                        .any((c) => c.value == effColor)
+                                    ? effColor
+                                    : 'white',
+                                items: ProjectGeneralPropertiesCard.colorOptions
+                                    .map(
+                                      (c) => DropdownMenuItem(
+                                        value: c.value,
+                                        child: Text(c.label),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    _setFieldOverride('color', val, d.color);
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _InlineOverrideDropdown<String>(
+                                label: 'نوع زجاج العنصر',
+                                isOverridden: u.isFieldOverridden('glassType'),
+                                onReset: () => _resetSingleField('glassType'),
+                                value:
+                                    ProjectGeneralPropertiesCard
+                                        .glassTypeOptions
+                                        .any((g) => g.value == effGlass)
+                                    ? effGlass
+                                    : 'clear',
+                                items: ProjectGeneralPropertiesCard
+                                    .glassTypeOptions
+                                    .map(
+                                      (g) => DropdownMenuItem(
+                                        value: g.value,
+                                        child: Text(g.label),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    _setFieldOverride(
+                                      'glassType',
+                                      val,
+                                      d.glassType,
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _InlineOverrideDropdown<double>(
+                                label: 'سماكة زجاج العنصر',
+                                isOverridden: u.isFieldOverridden(
+                                  'glassThicknessMm',
+                                ),
+                                onReset: () =>
+                                    _resetSingleField('glassThicknessMm'),
+                                value:
+                                    ProjectGeneralPropertiesCard
+                                        .glassThicknessOptions
+                                        .any((t) => t.value == effThick)
+                                    ? effThick
+                                    : 6.0,
+                                items: ProjectGeneralPropertiesCard
+                                    .glassThicknessOptions
+                                    .map(
+                                      (t) => DropdownMenuItem(
+                                        value: t.value,
+                                        child: Text(t.label),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    _setFieldOverride(
+                                      'glassThicknessMm',
+                                      val,
+                                      d.glassThicknessMm,
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _InlineOverrideDropdown<bool>(
+                                label: 'كوتشوك الزجاج',
+                                isOverridden: u.isFieldOverridden('hasGasket'),
+                                onReset: () => _resetSingleField('hasGasket'),
+                                value: effGasket,
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: false,
+                                    child: Text('لا · لا تضف'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: true,
+                                    child: Text('نعم · أضف للطلبية'),
+                                  ),
+                                ],
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    _setFieldOverride(
+                                      'hasGasket',
+                                      val,
+                                      d.hasGasket,
+                                    );
+                                  }
+                                },
+                              ),
+                            ),
+                            if (showScreenField) ...[
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: DropdownButtonFormField<bool>(
+                                  isExpanded: true,
+                                  initialValue: u.hasScreen,
+                                  decoration: const InputDecoration(
+                                    labelText: 'درفة منخل',
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                  ),
+                                  items: const [
+                                    DropdownMenuItem(
+                                      value: true,
+                                      child: Text('مع منخل'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: false,
+                                      child: Text('بدون منخل'),
+                                    ),
+                                  ],
+                                  onChanged: (val) {
+                                    if (val != null) {
+                                      _saveUpdatedUnit(
+                                        u.copyWith(
+                                          hasScreen: val,
+                                          screenCount: val ? 1 : 0,
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (isBuiltInWindowOrFacade) ...[
+                          const SizedBox(height: 12),
+                          UnitAccessoriesAndMeshSection(
+                            unit: u,
+                            effectiveGlazingMode: effGlazing,
+                            onUnitChanged: _saveUpdatedUnit,
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              icon: Icon(
+                                Icons.straighten_rounded,
+                                size: 16,
+                                color: u.unitRuleOverrides.isNotEmpty
+                                    ? AppColors.amberLight
+                                    : null,
+                              ),
+                              label: Text(
+                                u.unitRuleOverrides.isNotEmpty
+                                    ? 'تعديل التخسيمات (مخصص: ${u.unitRuleOverrides.length})'
+                                    : 'تعديل التخسيمات لهذا العنصر',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              onPressed: () => _openUnitDeductions(
+                                context,
+                                allSystems: profileSystemOptions,
+                              ),
+                            ),
+                            if (isCustomized)
+                              TextButton.icon(
+                                onPressed: _resetAllToDefaults,
+                                icon: const Icon(
+                                  Icons.restore_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text(
+                                  'استرجاع الافتراضي',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                          ],
                         ),
                       ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          _setFieldOverride('glazingMode', val, d.glazingMode);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _InlineOverrideDropdown<String>(
-                      label: 'لون العنصر',
-                      isOverridden: u.isFieldOverridden('color'),
-                      onReset: () => _resetSingleField('color'),
-                      value:
-                          ProjectGeneralPropertiesCard.colorOptions.any(
-                            (c) => c.value == effColor,
-                          )
-                          ? effColor
-                          : 'white',
-                      items: ProjectGeneralPropertiesCard.colorOptions
-                          .map(
-                            (c) => DropdownMenuItem(
-                              value: c.value,
-                              child: Text(c.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          _setFieldOverride('color', val, d.color);
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _InlineOverrideDropdown<String>(
-                      label: 'نوع زجاج العنصر',
-                      isOverridden: u.isFieldOverridden('glassType'),
-                      onReset: () => _resetSingleField('glassType'),
-                      value:
-                          ProjectGeneralPropertiesCard.glassTypeOptions.any(
-                            (g) => g.value == effGlass,
-                          )
-                          ? effGlass
-                          : 'clear',
-                      items: ProjectGeneralPropertiesCard.glassTypeOptions
-                          .map(
-                            (g) => DropdownMenuItem(
-                              value: g.value,
-                              child: Text(g.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          _setFieldOverride('glassType', val, d.glassType);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _InlineOverrideDropdown<double>(
-                      label: 'سماكة زجاج العنصر',
-                      isOverridden: u.isFieldOverridden('glassThicknessMm'),
-                      onReset: () => _resetSingleField('glassThicknessMm'),
-                      value:
-                          ProjectGeneralPropertiesCard.glassThicknessOptions
-                              .any((t) => t.value == effThick)
-                          ? effThick
-                          : 6.0,
-                      items: ProjectGeneralPropertiesCard.glassThicknessOptions
-                          .map(
-                            (t) => DropdownMenuItem(
-                              value: t.value,
-                              child: Text(t.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          _setFieldOverride(
-                            'glassThicknessMm',
-                            val,
-                            d.glassThicknessMm,
-                          );
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: _InlineOverrideDropdown<bool>(
-                      label: 'الزبون يدك كوتشوك الزجاج',
-                      isOverridden: u.isFieldOverridden('hasGasket'),
-                      onReset: () => _resetSingleField('hasGasket'),
-                      value: effGasket,
-                      items: const [
-                        DropdownMenuItem(
-                          value: false,
-                          child: Text('لا · لا تضف الكوتشوك للطلبية'),
-                        ),
-                        DropdownMenuItem(
-                          value: true,
-                          child: Text('نعم · أضف الكوتشوك للطلبية'),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          _setFieldOverride('hasGasket', val, d.hasGasket);
-                        }
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: DropdownButtonFormField<bool>(
-                      isExpanded: true,
-                      initialValue: u.hasScreen,
-                      decoration: const InputDecoration(
-                        labelText: 'درفة منخل',
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 10,
-                        ),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: true, child: Text('مع منخل')),
-                        DropdownMenuItem(
-                          value: false,
-                          child: Text('بدون منخل'),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          _saveUpdatedUnit(u.copyWith(hasScreen: val));
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              if (u.unitType == 'window' || u.unitType == 'facade') ...[
-                const SizedBox(height: 12),
-                UnitAccessoriesAndMeshSection(
-                  unit: u,
-                  effectiveGlazingMode: effGlazing,
-                  onUnitChanged: _saveUpdatedUnit,
-                ),
-              ],
-              const SizedBox(height: 10),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: OutlinedButton.icon(
-                  icon: Icon(
-                    Icons.tune_rounded,
-                    size: 16,
-                    color: u.unitRuleOverrides.isNotEmpty
-                        ? AppColors.amberPrimary
-                        : null,
-                  ),
-                  label: Text(
-                    u.unitRuleOverrides.isNotEmpty
-                        ? 'تعديل التخسيمات لهذا العنصر (مخصص: ${u.unitRuleOverrides.length})'
-                        : 'تعديل التخسيمات / استرجاع الافتراضي لهذا العنصر',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onPressed: () {
-                    final unitProfileSystemId = u.effectiveProfileSystemId(d);
-                    final projectEffectiveRules =
-                        ProjectUnit.resolveEffectiveRules(
-                          widget.workshopRules,
-                          projectDefaults: d,
-                        )
-                            .where(
-                              (r) =>
-                                  r.matchesProfileSystem(unitProfileSystemId) &&
-                                  r.matchesItemType(u.unitType) &&
-                                  !r.isAccessoryRule,
-                            )
-                            .toList();
-                    ProjectDeductionsSheet.show(
-                      context: context,
-                      title: 'تعديل التخسيمات لـ "${u.name}"',
-                      subtitle: 'تطبق هذه التخسيمات على هذا العنصر فقط (النظام: $unitProfileSystemId)، ويمكنك استرجاع الافتراضي بضغطة زر.',
-                      baseRules: projectEffectiveRules,
-                      currentOverrides: u.unitRuleOverrides,
-                      onSave: (newOverrides) async {
-                        final nextOverrides = Map<String, dynamic>.from(
-                          u.overrides,
-                        );
-                        if (newOverrides.isEmpty) {
-                          nextOverrides.remove('ruleOverrides');
-                        } else {
-                          nextOverrides['ruleOverrides'] = newOverrides;
-                        }
-                        await _saveUpdatedUnit(
-                          u.copyWith(overrides: nextOverrides),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-            ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniStatusTag extends StatelessWidget {
+  const _MiniStatusTag({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+/// Fast, thumb-friendly `− 1 +` quantity stepper for job-site daily use.
+class _CompactQuantityStepper extends StatelessWidget {
+  const _CompactQuantityStepper({
+    required this.label,
+    required this.value,
+    required this.isDark,
+    required this.onChanged,
+  });
+
+  final String label;
+  final int value;
+  final bool isDark;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final borderColor = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    return Container(
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: 4),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: isDark ? AppColors.slate400 : AppColors.slate600,
+              ),
+            ),
+          ),
+          const Spacer(),
+          _StepBtn(
+            icon: Icons.remove_rounded,
+            enabled: value > 1,
+            onTap: () => onChanged(value - 1),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              '$value',
+              style: const TextStyle(
+                fontWeight: FontWeight.w900,
+                fontSize: 14,
+                fontFamily: 'monospace',
+              ),
+            ),
+          ),
+          _StepBtn(
+            icon: Icons.add_rounded,
+            enabled: value < 99,
+            onTap: () => onChanged(value + 1),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepBtn extends StatelessWidget {
+  const _StepBtn({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      borderRadius: BorderRadius.circular(7),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: enabled
+              ? AppColors.amberPrimary.withValues(alpha: 0.14)
+              : (isDark ? AppColors.darkCard : AppColors.lightCard),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Icon(
+          icon,
+          size: 16,
+          color: enabled ? AppColors.amberLight : AppColors.slate500,
         ),
       ),
     );
@@ -1030,9 +1661,14 @@ class _InlineOverrideDropdown<T> extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
                   fontSize: 11,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
+                  color: isOverridden
+                      ? AppColors.amberPrimary
+                      : AppColors.slate400,
                 ),
               ),
             ),
@@ -1047,16 +1683,16 @@ class _InlineOverrideDropdown<T> extends StatelessWidget {
                     children: [
                       Icon(
                         Icons.restore_rounded,
-                        size: 13,
-                        color: AppColors.info,
+                        size: 12,
+                        color: AppColors.amberPrimary,
                       ),
                       SizedBox(width: 2),
                       Text(
                         'افتراضي',
                         style: TextStyle(
                           fontSize: 10,
+                          color: AppColors.amberPrimary,
                           fontWeight: FontWeight.w700,
-                          color: AppColors.info,
                         ),
                       ),
                     ],
@@ -1069,9 +1705,20 @@ class _InlineOverrideDropdown<T> extends StatelessWidget {
         DropdownButtonFormField<T>(
           isExpanded: true,
           initialValue: value,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             isDense: true,
-            contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 10,
+            ),
+            enabledBorder: isOverridden
+                ? OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: BorderSide(
+                      color: AppColors.amberPrimary.withValues(alpha: 0.7),
+                    ),
+                  )
+                : null,
           ),
           items: items,
           onChanged: onChanged,

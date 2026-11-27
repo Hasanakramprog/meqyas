@@ -5,6 +5,7 @@ import 'package:maqyas_engine/maqyas_engine.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../../../app/theme/app_colors.dart';
+import '../../../core/widgets/motion/animated_counter_text.dart';
 import '../../auth/presentation/controllers/auth_controller.dart';
 import '../../cart/data/cart_repository.dart';
 import '../../cart/domain/cart_item.dart';
@@ -327,14 +328,16 @@ class _ProjectRequirementsScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'احتياجات المشروع من المواد',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                'مراجعة البضاعة',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
               ),
               if (project != null)
                 Text(
                   project.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     color: isDark ? AppColors.slate400 : AppColors.slate600,
                   ),
                 ),
@@ -343,6 +346,7 @@ class _ProjectRequirementsScreenState
           actions: [
             IconButton(
               tooltip: 'متابعة طلبات التوريد والتسعير المرسلة للموردين',
+              visualDensity: VisualDensity.compact,
               icon: const Icon(
                 Icons.local_shipping_outlined,
                 color: AppColors.glassBlueLight,
@@ -353,6 +357,7 @@ class _ProjectRequirementsScreenState
             ),
             IconButton(
               tooltip: 'إعادة التوليد من وحدات المشروع وخطة القص',
+              visualDensity: VisualDensity.compact,
               icon: _isGenerating
                   ? const SizedBox(
                       width: 18,
@@ -371,25 +376,47 @@ class _ProjectRequirementsScreenState
                         forceLiveCut: true,
                       ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(left: 12, right: 4),
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.amberPrimary,
-                  foregroundColor: Colors.black,
+            if (MediaQuery.sizeOf(context).width >= 600)
+              Padding(
+                padding: const EdgeInsets.only(left: 12, right: 4),
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.amberPrimary,
+                    foregroundColor: Colors.black,
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text(
+                    'إضافة صنف',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: () => _showAddOrEditDialog(
+                    context: context,
+                    workshopId: workshopId,
+                    catalogItems: catalogItems,
+                  ),
                 ),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text(
-                  'إضافة صنف',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                onPressed: () => _showAddOrEditDialog(
-                  context: context,
-                  workshopId: workshopId,
-                  catalogItems: catalogItems,
+              )
+            else
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 8),
+                child: IconButton(
+                  tooltip: 'إضافة صنف يدوياً',
+                  visualDensity: VisualDensity.compact,
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.amberPrimary,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  icon: const Icon(Icons.add_rounded, size: 20),
+                  onPressed: () => _showAddOrEditDialog(
+                    context: context,
+                    workshopId: workshopId,
+                    catalogItems: catalogItems,
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         body: requirementsAsync.when(
@@ -502,71 +529,79 @@ class _ProjectRequirementsScreenState
                 if (_isGenerating && allLines.isNotEmpty)
                   const LinearProgressIndicator(minHeight: 2),
 
-                // 2. Top Summary Bar
+                // 2. Compact 3-Column Single-Row KPI Strip
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
+                      Row(
                         children: [
-                          _SummaryStatChip(
-                            icon: Icons.inventory_2_outlined,
-                            label: 'إجمالي الأصناف',
-                            value: '$totalLinesCount',
-                            color: AppColors.glassBlueLight,
-                            isDark: isDark,
+                          Expanded(
+                            child: _CompactReqKpiTile(
+                              icon: Icons.inventory_2_outlined,
+                              label: 'الكل',
+                              count: totalLinesCount,
+                              color: AppColors.glassBlueLight,
+                              isDark: isDark,
+                            ),
                           ),
-                          _SummaryStatChip(
-                            icon: Icons.shopping_bag_outlined,
-                            label: 'مطلوب شراؤه',
-                            value: '$toBuyLinesCount صنف',
-                            color: AppColors.amberPrimary,
-                            isDark: isDark,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _CompactReqKpiTile(
+                              icon: Icons.shopping_bag_outlined,
+                              label: 'للشراء',
+                              count: toBuyLinesCount,
+                              color: AppColors.amberLight,
+                              isDark: isDark,
+                            ),
                           ),
-                          _SummaryStatChip(
-                            icon: Icons.check_circle_outline_rounded,
-                            label: 'متوفر بالورشة',
-                            value: '$coveredLinesCount صنف',
-                            color: AppColors.success,
-                            isDark: isDark,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _CompactReqKpiTile(
+                              icon: Icons.check_circle_outline_rounded,
+                              label: 'متوفر',
+                              count: coveredLinesCount,
+                              color: AppColors.success,
+                              isDark: isDark,
+                            ),
                           ),
                         ],
                       ),
-                      if (dismissedCount > 0)
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            foregroundColor: AppColors.amberPrimary,
-                          ),
-                          icon: const Icon(
-                            Icons.restore_from_trash_rounded,
-                            size: 18,
-                          ),
-                          label: Text('استعادة المحذوفات ($dismissedCount)'),
-                          onPressed: () async {
-                            final restored = await ref
-                                .read(requirementsRepositoryProvider)
-                                .restoreAllDismissed(
-                                  workshopId: workshopId,
-                                  projectId: widget.projectId,
-                                );
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'تمت استعادة $restored صنف محذوف ✅',
+                      if (dismissedCount > 0) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: AppColors.amberPrimary,
+                            ),
+                            icon: const Icon(
+                              Icons.restore_from_trash_rounded,
+                              size: 16,
+                            ),
+                            label: Text('استعادة المحذوفات ($dismissedCount)'),
+                            onPressed: () async {
+                              final restored = await ref
+                                  .read(requirementsRepositoryProvider)
+                                  .restoreAllDismissed(
+                                    workshopId: workshopId,
+                                    projectId: widget.projectId,
+                                  );
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'تمت استعادة $restored صنف محذوف ✅',
+                                    ),
                                   ),
-                                ),
-                              );
-                            }
-                          },
+                                );
+                              }
+                            },
+                          ),
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -2327,47 +2362,54 @@ class _ProjectRequirementsScreenState
 
 }
 
-class _SummaryStatChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String value;
-  final Color color;
-  final bool isDark;
-
-  const _SummaryStatChip({
+class _CompactReqKpiTile extends StatelessWidget {
+  const _CompactReqKpiTile({
     required this.icon,
     required this.label,
-    required this.value,
+    required this.count,
     required this.color,
     required this.isDark,
   });
 
+  final IconData icon;
+  final String label;
+  final int count;
+  final Color color;
+  final bool isDark;
+
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkCard : Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
+        color: isDark ? AppColors.darkCard : AppColors.lightSurface,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
       ),
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 18, color: color),
-          const SizedBox(width: 8),
-          Text(
-            '$label: ',
-            style: TextStyle(
-              fontSize: 12,
-              color: isDark ? AppColors.slate300 : AppColors.slate600,
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: isDark ? AppColors.slate300 : AppColors.slate700,
+              ),
             ),
           ),
-          Text(
-            value,
+          const SizedBox(width: 5),
+          AnimatedCounterText(
+            value: count,
             style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w900,
+              fontFamily: 'monospace',
               color: color,
             ),
           ),

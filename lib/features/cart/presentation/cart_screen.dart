@@ -213,16 +213,16 @@ class _CartScreenState extends ConsumerState<CartScreen> {
           }
 
           return ListView(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
             children: [
-              // Non-deduction policy banner (Spec §11 & §15)
+              // Compact non-deduction policy strip (Spec §11 & §15)
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                 decoration: BoxDecoration(
-                  color: AppColors.glassBlue.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
+                  color: AppColors.glassBlue.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(11),
                   border: Border.all(
-                    color: AppColors.glassBlue.withValues(alpha: 0.3),
+                    color: AppColors.glassBlue.withValues(alpha: 0.28),
                   ),
                 ),
                 child: const Row(
@@ -230,48 +230,68 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                     Icon(
                       Icons.info_outline_rounded,
                       color: AppColors.glassBlueLight,
-                      size: 20,
+                      size: 17,
                     ),
-                    SizedBox(width: 10),
+                    SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'ملاحظة: معاينة السلة أو حفظ مسودة أو تصدير PDF أو الإرسال عبر واتساب لا يخصم من مخزون المورد إطلاقاً. الخصم يتم فقط عند تأكيد الطلب الرسمي.',
-                        style: TextStyle(fontSize: 12),
+                        'لا يُخصم من مخزون المورد إلا عند تأكيد الطلب الرسمي.',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
-              // Supplier Selector Card
+              // Supplier Selector Card (Zero-overflow isExpanded dropdown)
               if (suppliers.isNotEmpty)
                 Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? AppColors.darkBorder
+                          : AppColors.lightBorder,
+                    ),
+                  ),
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           'المورد المستهدف لإصدار أمر الشراء:',
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w800,
                             fontSize: 13,
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         DropdownButtonFormField<String>(
+                          isExpanded: true,
                           initialValue: effectiveSupplierId,
                           decoration: const InputDecoration(
                             border: OutlineInputBorder(),
-                            prefixIcon: Icon(Icons.local_shipping_outlined),
+                            prefixIcon: Icon(
+                              Icons.local_shipping_outlined,
+                              size: 19,
+                            ),
                             isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
                           ),
                           items: suppliers
                               .map(
                                 (s) => DropdownMenuItem(
                                   value: s.id,
-                                  child: Text(s.name),
+                                  child: Text(
+                                    s.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
                               )
                               .toList(),

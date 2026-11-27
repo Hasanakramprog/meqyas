@@ -12,13 +12,28 @@ abstract class AppColors {
   static const Color darkBorder = Color(0xFF263447);
   static const Color darkBorderSubtle = Color(0xFF1D2837);
 
-  // Light Palette
-  static const Color lightBackground = Color(0xFFF8FAFC);
+  // Light Palette (White & Gold Luxury Industrial)
+  static const Color lightBackground = Color(0xFFFDFBF7);
   static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightCard = Color(0xFFF1F5F9);
-  static const Color lightCardHover = Color(0xFFE2E8F0);
-  static const Color lightBorder = Color(0xFFCBD5E1);
-  static const Color lightBorderSubtle = Color(0xFFE2E8F0);
+  static const Color lightCard = Color(0xFFFAF6EE);
+  static const Color lightCardHover = Color(0xFFF3EBD8);
+  static const Color lightBorder = Color(0xFFE6D9BE);
+  static const Color lightBorderSubtle = Color(0xFFF0E8D6);
+  static const Color lightTextPrimary = Color(0xFF1C1917);
+  static const Color lightTextSecondary = Color(0xFF57534E);
+
+  // Brushed Architectural Gold Accents (for White & Gold Light Theme)
+  static const Color goldPrimary = Color(0xFFC5932A);
+  static const Color goldHover = Color(0xFFA6781E);
+  static const Color goldLight = Color(0xFFDFB452);
+  static const Color goldDarkText = Color(0xFF8C6314);
+  static const Color goldSubtle = Color(0x22C5932A);
+  static const Color goldContainer = Color(0xFFFBF3DF);
+
+  /// Theme-aware primary accent (Amber in Dark Mode, Brushed Gold in Light Mode)
+  static Color accent(bool isDark) => isDark ? amberPrimary : goldPrimary;
+  static Color accentText(bool isDark) => isDark ? amberLight : goldDarkText;
+  static Color accentSubtle(bool isDark) => isDark ? amberSubtle : goldSubtle;
 
   // Precision Industrial Accents (Anodized Aluminum Amber & Brass Caliper)
   static const Color amberPrimary = Color(0xFFD97706);

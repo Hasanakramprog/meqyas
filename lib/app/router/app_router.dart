@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/widgets/motion/project_step_transition.dart';
 import '../../features/auth/domain/app_user.dart';
 import '../../features/auth/domain/user_role.dart';
 import '../../features/auth/presentation/controllers/auth_controller.dart';
@@ -174,12 +175,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: ':projectId',
                 name: 'project_detail',
-                builder: (context, state) {
+                pageBuilder: (context, state) {
                   final projectId = state.pathParameters['projectId']!;
                   final workshopId = state.uri.queryParameters['workshopId'];
-                  return ProjectDetailScreen(
+                  return ProjectStepTransition.buildPage(
+                    state: state,
+                    step: 1,
                     projectId: projectId,
-                    initialWorkshopId: workshopId,
+                    child: ProjectDetailScreen(
+                      projectId: projectId,
+                      initialWorkshopId: workshopId,
+                    ),
                   );
                 },
                 routes: [
@@ -212,12 +218,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                   GoRoute(
                     path: 'requirements',
                     name: 'project_requirements',
-                    builder: (context, state) {
+                    pageBuilder: (context, state) {
                       final projectId = state.pathParameters['projectId']!;
                       final workshopId = state.uri.queryParameters['workshopId'];
-                      return ProjectRequirementsScreen(
+                      return ProjectStepTransition.buildPage(
+                        state: state,
+                        step: 2,
                         projectId: projectId,
-                        initialWorkshopId: workshopId,
+                        child: ProjectRequirementsScreen(
+                          projectId: projectId,
+                          initialWorkshopId: workshopId,
+                        ),
                       );
                     },
                   ),
@@ -228,12 +239,17 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'cut-plan',
             name: 'cut_plan',
-            builder: (context, state) {
+            pageBuilder: (context, state) {
               final projectId = state.uri.queryParameters['projectId']!;
               final workshopId = state.uri.queryParameters['workshopId'] ?? '';
-              return CutPlanScreen(
-                workshopId: workshopId,
+              return ProjectStepTransition.buildPage(
+                state: state,
+                step: 4,
                 projectId: projectId,
+                child: CutPlanScreen(
+                  workshopId: workshopId,
+                  projectId: projectId,
+                ),
               );
             },
           ),
@@ -253,10 +269,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: 'cart',
             name: 'owner_cart',
-            builder: (context, state) {
+            pageBuilder: (context, state) {
               final wid = state.uri.queryParameters['workshopId'];
               final pid = state.uri.queryParameters['projectId'];
-              return CartScreen(initialWorkshopId: wid, projectId: pid);
+              return ProjectStepTransition.buildPage(
+                state: state,
+                step: 3,
+                projectId: pid,
+                child: CartScreen(initialWorkshopId: wid, projectId: pid),
+              );
             },
           ),
           GoRoute(

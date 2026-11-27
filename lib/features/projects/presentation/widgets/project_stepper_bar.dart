@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:meqyas/app/theme/app_colors.dart';
+import 'package:meqyas/core/widgets/motion/project_step_transition.dart';
 
 /// 4-step project wizard bar matching the real-world workshop flow:
 /// 1 · القياسات  →  2 · مراجعة البضاعة  →  3 · السلة والطلب  →  4 · القصّ
@@ -31,12 +33,15 @@ class ProjectStepperBar extends StatelessWidget {
   ];
 
   void _handleTap(BuildContext context, int step) {
+    if (step == activeStep) return;
+    HapticFeedback.selectionClick();
+
     if (onStepTapped != null) {
       onStepTapped!(step);
       return;
     }
-    if (step == activeStep) return;
 
+    final isBackward = step < activeStep;
     switch (step) {
       case 1:
         context.go(
@@ -44,14 +49,22 @@ class ProjectStepperBar extends StatelessWidget {
         );
         break;
       case 2:
-        context.push(
-          '/dashboard/owner/projects/$projectId/requirements?workshopId=$workshopId',
-        );
+        final path =
+            '/dashboard/owner/projects/$projectId/requirements?workshopId=$workshopId';
+        if (isBackward || activeStep == 1) {
+          context.go(path);
+        } else {
+          context.push(path);
+        }
         break;
       case 3:
-        context.push(
-          '/dashboard/owner/cart?projectId=$projectId&workshopId=$workshopId',
-        );
+        final path =
+            '/dashboard/owner/cart?projectId=$projectId&workshopId=$workshopId';
+        if (isBackward) {
+          context.go(path);
+        } else {
+          context.push(path);
+        }
         break;
       case 4:
         context.push(
@@ -64,28 +77,73 @@ class ProjectStepperBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const activeAccent = Color(0xFF0E5A7A);
-    final activeColor = isDark ? AppColors.amberPrimary : activeAccent;
+    final activeColor = isDark ? AppColors.amberPrimary : AppColors.goldPrimary;
+
+    final prevStep = ProjectStepTransition.previousStepFor(projectId);
+    final beginProgress = ((prevStep ?? activeStep).clamp(1, 4)) / 4.0;
+    final endProgress = (activeStep.clamp(1, 4)) / 4.0;
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 5),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            for (var i = 0; i < _steps.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              Expanded(
-                child: _StepPill(
-                  label: _steps[i].label,
-                  isActive: _steps[i].step == activeStep,
-                  isCompleted: _steps[i].step < activeStep,
-                  isDark: isDark,
-                  activeColor: activeColor,
-                  onTap: () => _handleTap(context, _steps[i].step),
+            Row(
+              children: [
+                for (var i = 0; i < _steps.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 6),
+                  Expanded(
+                    child: _StepPill(
+                      label: _steps[i].label,
+                      isActive: _steps[i].step == activeStep,
+                      isCompleted: _steps[i].step < activeStep,
+                      isDark: isDark,
+                      activeColor: activeColor,
+                      onTap: () => _handleTap(context, _steps[i].step),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 6),
+            // Animated step progress track (glides smoothly RTL as user moves between steps)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                height: 3,
+                width: double.infinity,
+                color: isDark
+                    ? AppColors.darkBorder.withValues(alpha: 0.7)
+                    : const Color(0xFFE2E8F0),
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey('step-progress-$projectId-$activeStep'),
+                  tween: Tween<double>(begin: beginProgress, end: endProgress),
+                  duration: const Duration(milliseconds: 360),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, value, _) {
+                    return Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FractionallySizedBox(
+                        widthFactor: value.clamp(0.0, 1.0),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            gradient: LinearGradient(
+                              colors: [
+                                activeColor,
+                                activeColor.withValues(alpha: 0.72),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -93,7 +151,7 @@ class ProjectStepperBar extends StatelessWidget {
   }
 }
 
-class _StepPill extends StatelessWidget {
+class _StepPill extends StatefulWidget {
   final String label;
   final bool isActive;
   final bool isCompleted;
@@ -111,50 +169,91 @@ class _StepPill extends StatelessWidget {
   });
 
   @override
+  State<_StepPill> createState() => _StepPillState();
+}
+
+class _StepPillState extends State<_StepPill> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
-    final bgColor = isActive
-        ? (isDark
-            ? activeColor.withValues(alpha: 0.14)
-            : Colors.white)
-        : (isDark ? AppColors.darkCard : Colors.white);
+    final bgColor = widget.isActive
+        ? (widget.isDark
+            ? widget.activeColor.withValues(alpha: 0.16)
+            : widget.activeColor.withValues(alpha: 0.08))
+        : (widget.isDark ? AppColors.darkCard : Colors.white);
 
-    final borderColor = isActive
-        ? activeColor
-        : (isCompleted
-            ? AppColors.success.withValues(alpha: 0.45)
-            : (isDark ? AppColors.darkBorder : const Color(0xFFDCE3EC)));
+    final borderColor = widget.isActive
+        ? widget.activeColor
+        : (widget.isCompleted
+            ? AppColors.success.withValues(alpha: 0.5)
+            : (widget.isDark ? AppColors.darkBorder : const Color(0xFFDCE3EC)));
 
-    final textColor = isActive
-        ? activeColor
-        : (isCompleted
-            ? (isDark ? AppColors.slate200 : AppColors.slate700)
-            : (isDark ? AppColors.slate400 : const Color(0xFF475569)));
+    final textColor = widget.isActive
+        ? widget.activeColor
+        : (widget.isCompleted
+            ? (widget.isDark ? AppColors.slate200 : AppColors.slate700)
+            : (widget.isDark ? AppColors.slate400 : const Color(0xFF475569)));
 
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
+    return AnimatedScale(
+      scale: _pressed ? 0.96 : 1.0,
+      duration: const Duration(milliseconds: 110),
+      curve: Curves.easeOut,
+      child: Material(
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: borderColor,
-              width: isActive ? 1.6 : 1.0,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: widget.onTap,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: borderColor,
+                width: widget.isActive ? 1.6 : 1.0,
+              ),
+              boxShadow: widget.isActive
+                  ? [
+                      BoxShadow(
+                        color: widget.activeColor.withValues(alpha: 0.18),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : const [],
             ),
-          ),
-          alignment: Alignment.center,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isActive ? FontWeight.w800 : FontWeight.w700,
-                color: textColor,
+            alignment: Alignment.center,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.isCompleted) ...[
+                    const Icon(
+                      Icons.check_circle_rounded,
+                      size: 13,
+                      color: AppColors.success,
+                    ),
+                    const SizedBox(width: 3),
+                  ],
+                  Text(
+                    widget.label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight:
+                          widget.isActive ? FontWeight.w800 : FontWeight.w700,
+                      color: textColor,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -163,4 +262,5 @@ class _StepPill extends StatelessWidget {
     );
   }
 }
+
 

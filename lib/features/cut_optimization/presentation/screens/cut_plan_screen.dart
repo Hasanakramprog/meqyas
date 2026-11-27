@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:maqyas_engine/maqyas_engine.dart';
 import '../../../../app/theme/app_colors.dart';
+import '../../../../core/widgets/motion/staggered_entrance.dart';
 import '../../../auth/presentation/controllers/auth_controller.dart';
 import '../../../projects/domain/models/project.dart';
 import '../../../projects/domain/models/project_unit.dart';
@@ -316,13 +317,18 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
       final key = '${bar.itemCode}::${normalizeProfileColor(bar.color)}';
       grouped.putIfAbsent(key, () => []).add(bar);
     }
-    return grouped.entries
-        .map((e) => ItemGroupSection(
-              itemCode: e.value.first.itemCode,
-              barPlans: e.value,
-              isDark: isDark,
-            ))
-        .toList();
+    return grouped.entries.toList().asMap().entries.map((entry) {
+      final idx = entry.key;
+      final group = entry.value;
+      return StaggeredEntrance(
+        index: idx + 1,
+        child: ItemGroupSection(
+          itemCode: group.value.first.itemCode,
+          barPlans: group.value,
+          isDark: isDark,
+        ),
+      );
+    }).toList();
   }
 
   void _regenerate(
@@ -344,14 +350,21 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
 
   Widget _buildActionBar(BuildContext context, bool isDark) {
     final alreadySaved = !_hasUnsavedChanges && _savedAt != null;
+    final accent = AppColors.accent(isDark);
+    final accentText = AppColors.accentText(isDark);
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
       decoration: BoxDecoration(
-        color: isDark ? AppColors.darkSurface : Colors.white,
+        color: isDark ? AppColors.darkSurface : AppColors.lightSurface,
+        border: Border(
+          top: BorderSide(
+            color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+          ),
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 8,
+            color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.06),
+            blurRadius: 10,
             offset: const Offset(0, -2),
           ),
         ],
@@ -376,13 +389,15 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
                             : Icons.content_cut_rounded,
                         size: 18,
                       ),
-                label: const Text(
-                  'قص',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                label: Text(
+                  alreadySaved ? 'تم اعتماد القص' : 'اعتماد القص',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14.5,
+                  ),
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor:
-                      alreadySaved ? AppColors.success : AppColors.amberPrimary,
+                  backgroundColor: alreadySaved ? AppColors.success : accent,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
@@ -397,13 +412,13 @@ class _CutPlanScreenState extends ConsumerState<CutPlanScreen> {
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.folder_copy_rounded, size: 18),
                 label: const Text(
-                  'الانتقال إلى قائمة المشاريع',
+                  'قائمة المشاريع',
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                 ),
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.amberPrimary,
-                  side: const BorderSide(color: AppColors.amberPrimary),
+                  foregroundColor: accentText,
+                  side: BorderSide(color: accent),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 10,
                     vertical: 14,

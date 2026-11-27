@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme/app_colors.dart';
+import '../../../core/widgets/theme_toggle_button.dart';
 import 'controllers/auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -90,6 +91,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('تسجيل الدخول'),
+        actions: const [
+          ThemeToggleButton(compact: true),
+          SizedBox(width: 12),
+        ],
       ),
       body: Center(
         child: SingleChildScrollView(
@@ -110,13 +115,23 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         child: Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color:
-                                AppColors.amberPrimary.withValues(alpha: 0.12),
+                            color: isDark
+                                ? AppColors.amberPrimary.withValues(alpha: 0.12)
+                                : AppColors.goldContainer,
                             shape: BoxShape.circle,
+                            border: isDark
+                                ? null
+                                : Border.all(
+                                    color: AppColors.goldPrimary.withValues(
+                                      alpha: 0.4,
+                                    ),
+                                  ),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.straighten_rounded,
-                            color: AppColors.amberPrimary,
+                            color: isDark
+                                ? AppColors.amberPrimary
+                                : AppColors.goldDarkText,
                             size: 36,
                           ),
                         ),

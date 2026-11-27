@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/widgets/offline_sync_banner.dart';
+import '../../../core/widgets/theme_toggle_button.dart';
 
 class SupplierDashboardScreen extends StatelessWidget {
   const SupplierDashboardScreen({super.key});
@@ -16,6 +17,8 @@ class SupplierDashboardScreen extends StatelessWidget {
         automaticallyImplyLeading: false,
         title: const Text('بوابة المورد'),
         actions: [
+          const ThemeToggleButton(compact: true),
+          const SizedBox(width: 6),
           IconButton(
             tooltip: 'تسجيل الخروج',
             icon: const Icon(Icons.logout_rounded),

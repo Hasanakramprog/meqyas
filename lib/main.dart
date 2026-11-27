@@ -28,6 +28,8 @@ class MeqyasApp extends ConsumerWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 280),
+      themeAnimationCurve: Curves.easeOutCubic,
       builder: (context, child) => OfflineSyncShell(
         child: child ?? const SizedBox.shrink(),
       ),

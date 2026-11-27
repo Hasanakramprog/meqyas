@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../app/theme/app_colors.dart';
 import '../../../../core/widgets/motion/animated_counter_text.dart';
 import '../../../../core/widgets/motion/pulse_status_dot.dart';
+import '../../../../core/widgets/theme_toggle_button.dart';
 import '../../../rules/data/rules_repository.dart';
 
 /// Unified, responsive top header bar with active workshop switcher,
@@ -67,19 +68,26 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
                 padding: const EdgeInsets.all(8),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [
-                      AppColors.amberPrimary.withValues(alpha: 0.24),
-                      AppColors.amberLight.withValues(alpha: 0.12),
-                    ],
+                    colors: isDark
+                        ? [
+                            AppColors.amberPrimary.withValues(alpha: 0.24),
+                            AppColors.amberLight.withValues(alpha: 0.12),
+                          ]
+                        : [
+                            AppColors.goldContainer,
+                            AppColors.goldLight.withValues(alpha: 0.25),
+                          ],
                   ),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: AppColors.amberLight.withValues(alpha: 0.45),
+                    color: isDark
+                        ? AppColors.amberLight.withValues(alpha: 0.45)
+                        : AppColors.goldPrimary.withValues(alpha: 0.5),
                   ),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.straighten_rounded,
-                  color: AppColors.amberLight,
+                  color: isDark ? AppColors.amberLight : AppColors.goldDarkText,
                   size: 20,
                 ),
               ),
@@ -89,12 +97,14 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
               Expanded(
                 child: Row(
                   children: [
-                    const Text(
+                    Text(
                       'مِقْيَاس',
                       style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 16.5,
-                        color: AppColors.amberLight,
+                        color: isDark
+                            ? AppColors.amberLight
+                            : AppColors.goldDarkText,
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -276,6 +286,8 @@ class DashboardHeader extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 ),
               ],
+              const SizedBox(width: 6),
+              const ThemeToggleButton(compact: true),
               const SizedBox(width: 6),
               IconButton(
                 tooltip: 'تسجيل الخروج',

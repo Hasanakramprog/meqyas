@@ -237,7 +237,50 @@ class _ProjectDeductionsSheetState extends State<ProjectDeductionsSheet> {
             ),
             const SizedBox(height: 12),
             Flexible(
-              child: ListView.separated(
+              child: editableRules.isEmpty
+                  ? Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? AppColors.darkCard
+                            : AppColors.lightCard,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark
+                              ? AppColors.darkBorder
+                              : AppColors.lightBorder,
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 28,
+                            color: AppColors.accentText(isDark),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            'لا توجد قواعد قص مطابقة لهذا النظام حالياً',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'اختر «نظام البروفيل» المناسب لهذا العنصر من خيارات التخصيص، أو أضف قواعد قص له من لوحة الإدارة.',
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: isDark
+                                  ? AppColors.slate400
+                                  : AppColors.lightTextSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.separated(
                 shrinkWrap: true,
                 itemCount: editableRules.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 10),
