@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:maqyas_engine/maqyas_engine.dart';
+import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../auth/presentation/controllers/auth_controller.dart';
@@ -10,10 +11,12 @@ import '../../cart/domain/cart_item.dart';
 import '../../catalog/data/catalog_repository.dart';
 import '../../catalog/domain/catalog_item.dart';
 import '../../cut_optimization/data/cut_plan_repository.dart';
+import '../../item_types/data/item_types_repository.dart';
 import '../../projects/domain/models/project.dart';
 import '../../projects/domain/models/project_unit.dart';
 import '../../projects/presentation/screens/project_detail_screen.dart';
 import '../../projects/presentation/widgets/project_stepper_bar.dart';
+import '../../reports/data/deductions_list_pdf_generator.dart';
 import '../../rules/data/rules_repository.dart';
 import '../../suppliers/data/suppliers_repository.dart';
 import '../data/requirements_pdf_generator.dart';
@@ -40,6 +43,7 @@ class _ProjectRequirementsScreenState
     extends ConsumerState<ProjectRequirementsScreen> {
   bool _isGenerating = false;
   bool _isExportingPdf = false;
+  bool _isExportingDeductionsPdf = false;
   bool _isNavigatingToCart = false;
   bool _initialGenerationTriggered = false;
   String? _lastAutoSyncedSignature;
@@ -2086,34 +2090,76 @@ class _ProjectRequirementsScreenState
               ],
             ),
             const SizedBox(height: 10),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.amberPrimary,
-                side: const BorderSide(color: AppColors.amberPrimary),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-              ),
-              icon: _isExportingPdf
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.picture_as_pdf_rounded, size: 18),
-              label: const Text(
-                'تحميل PDF للاحتياجات',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: _isExportingPdf
-                  ? null
-                  : () => _exportRequirementsPdf(
-                        context: context,
-                        workshopInfo: workshopInfo,
-                        project: project,
-                        toBuyLines: toBuyLines,
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.amberPrimary,
+                      side: const BorderSide(color: AppColors.amberPrimary),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 12,
                       ),
+                    ),
+                    icon: _isExportingPdf
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.picture_as_pdf_rounded, size: 17),
+                    label: const Text(
+                      'PDF للاحتياجات',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    onPressed: _isExportingPdf
+                        ? null
+                        : () => _exportRequirementsPdf(
+                              context: context,
+                              workshopInfo: workshopInfo,
+                              project: project,
+                              toBuyLines: toBuyLines,
+                            ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.glassBlueLight,
+                      side: const BorderSide(color: AppColors.glassBlueLight),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 12,
+                      ),
+                    ),
+                    icon: _isExportingDeductionsPdf
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.table_chart_outlined, size: 17),
+                    label: const Text(
+                      'قائمة التخسيمات PDF',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                    ),
+                    onPressed: _isExportingDeductionsPdf
+                        ? null
+                        : () => _exportDeductionsListPdf(
+                              context: context,
+                              workshopId: workshopId,
+                              workshopInfo: workshopInfo,
+                              project: project,
+                            ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 10),
             ElevatedButton.icon(
@@ -2218,6 +2264,64 @@ class _ProjectRequirementsScreenState
       }
     } finally {
       if (mounted) setState(() => _isExportingPdf = false);
+    }
+  }
+
+  Future<void> _exportDeductionsListPdf({
+    required BuildContext context,
+    required String workshopId,
+    required WorkshopInfo workshopInfo,
+    required Project? project,
+  }) async {
+    setState(() => _isExportingDeductionsPdf = true);
+    try {
+      final units = ref
+              .read(projectUnitsProvider(
+                (workshopId: workshopId, projectId: widget.projectId),
+              ))
+              .value ??
+          const <ProjectUnit>[];
+      if (units.isEmpty) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('لا توجد وحدات في المشروع لتصدير قائمة التخسيمات'),
+            ),
+          );
+        }
+        return;
+      }
+
+      final workshopRules =
+          ref.read(effectiveRulesProvider(workshopId)).value ??
+              SeedRules.getSystem2000BeadedRules();
+      final itemTypes = ref.read(allItemTypesProvider).value ?? const [];
+      final itemTypeNamesAr = {
+        for (final t in itemTypes) t.code: t.nameArabic,
+      };
+      final projectName = project?.name ?? 'مشروع بدون اسم';
+
+      await Printing.layoutPdf(
+        name: 'قائمة_التخسيمات_${projectName.replaceAll(" ", "_")}.pdf',
+        format: PdfPageFormat.a4.landscape,
+        onLayout: (format) => DeductionsListPdfGenerator.generate(
+          workshopName: workshopInfo.name,
+          projectName: projectName,
+          units: units,
+          projectDefaults: project?.defaults ?? const ProjectDefaults(),
+          workshopRules: workshopRules,
+          itemTypeNamesAr: itemTypeNamesAr,
+          pageFormat: format,
+        ),
+      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر إنشاء ملف قائمة التخسيمات PDF: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isExportingDeductionsPdf = false);
     }
   }
 
