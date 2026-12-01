@@ -2,7 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' as intl;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+
 import '../../catalog/domain/catalog_item.dart';
+import '../../requirements/domain/requirement_line.dart';
 import '../domain/order_model.dart';
 
 class PurchaseOrderPdfGenerator {
@@ -18,9 +20,11 @@ class PurchaseOrderPdfGenerator {
   }
 
   static String _fmt(double v) =>
-      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
 
-  /// Generates an Arabic RTL Purchase Order / Supplier Quote PDF.
+  /// Generates a strictly price-free Arabic RTL Order PDF (Spec §4).
+  /// Supports dedicated layouts for Aluminum Orders (profiles + accessories + rubber)
+  /// and Glass Orders (type, thickness, dimensions, pane count).
   static Future<Uint8List> generatePurchaseOrderPdf(OrderModel order) async {
     await _ensureFontsLoaded();
     final regular = _regularFont!;
@@ -37,17 +41,27 @@ class PurchaseOrderPdfGenerator {
       order.createdAt ?? DateTime.now(),
     );
 
+    final isGlassOrder = order.orderType == OrderType.glass;
+    final titleText = isGlassOrder
+        ? 'طلبية توريد زجاج (بدون أسعار)'
+        : 'طلبية توريد ألمنيوم وإكسسوارات وكاوتشوك (بدون أسعار)';
+
+    final profiles =
+        order.items.where((i) => i.isAluminumProfile).toList();
+    final extras =
+        order.items.where((i) => !i.isAluminumProfile).toList();
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         textDirection: pw.TextDirection.rtl,
-        margin: const pw.EdgeInsets.all(28),
+        margin: const pw.EdgeInsets.all(26),
         footer: (context) => pw.Container(
           alignment: pw.Alignment.center,
           margin: const pw.EdgeInsets.only(top: 10),
           child: pw.Text(
-            'منصة مقياس لإدارة ورش الألمنيوم والزجاج — صفحة ${context.pageNumber} من ${context.pagesCount}',
-            style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+            'تطبيق مقياس لإدارة ورش الألمنيوم والزجاج — الكميات والمقاسات فقط (الأسعار والحسابات خارج التطبيق) — صفحة ${context.pageNumber} من ${context.pagesCount}',
+            style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey700),
           ),
         ),
         build: (context) => [
@@ -60,65 +74,74 @@ class PurchaseOrderPdfGenerator {
             ),
             child: pw.Row(
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
-                pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(
-                      'طلب وعرض سعر توريد مواد (Purchase Order)',
-                      style: pw.TextStyle(
-                        font: bold,
-                        fontSize: 15,
-                        color: PdfColors.amber300,
-                      ),
-                    ),
-                    pw.SizedBox(height: 4),
-                    pw.Text(
-                      'الورشة الطالبة: ${order.workshopName.isNotEmpty ? order.workshopName : "ورشة العمل"}',
-                      style: const pw.TextStyle(
-                        fontSize: 11,
-                        color: PdfColors.white,
-                      ),
-                    ),
-                    if (order.projectName.isNotEmpty)
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
                       pw.Text(
-                        'المشروع: ${order.projectName}',
-                        style: const pw.TextStyle(
-                          fontSize: 10.5,
-                          color: PdfColors.amber100,
+                        titleText,
+                        style: pw.TextStyle(
+                          font: bold,
+                          fontSize: 14,
+                          color: PdfColors.amber300,
                         ),
                       ),
-                    if (order.workshopLocation.isNotEmpty ||
-                        order.workshopPhone.isNotEmpty)
+                      pw.SizedBox(height: 5),
                       pw.Text(
-                        '${order.workshopLocation}  ${order.workshopPhone.isNotEmpty ? "• هاتف: ${order.workshopPhone}" : ""}',
+                        'الورشة الطالبة: ${order.workshopName.isNotEmpty ? order.workshopName : "ورشة العمل"}',
                         style: const pw.TextStyle(
-                          fontSize: 10,
-                          color: PdfColors.grey300,
+                          fontSize: 11,
+                          color: PdfColors.white,
                         ),
                       ),
-                  ],
+                      if (order.projectName.isNotEmpty)
+                        pw.Text(
+                          'المشروع: ${order.projectName}',
+                          style: const pw.TextStyle(
+                            fontSize: 10.5,
+                            color: PdfColors.amber100,
+                          ),
+                        ),
+                      if (order.workshopLocation.isNotEmpty ||
+                          order.workshopPhone.isNotEmpty)
+                        pw.Text(
+                          [
+                            if (order.workshopLocation.isNotEmpty)
+                              order.workshopLocation,
+                            if (order.workshopPhone.isNotEmpty)
+                              'هاتف: ${order.workshopPhone}',
+                          ].join(' • '),
+                          style: const pw.TextStyle(
+                            fontSize: 9.5,
+                            color: PdfColors.grey300,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
+                pw.SizedBox(width: 12),
                 pw.Column(
                   crossAxisAlignment: pw.CrossAxisAlignment.end,
                   children: [
                     pw.Text(
-                      'رقم الطلب: ${order.orderNumber}',
+                      'رقم الطلبية: ${order.orderNumber}',
                       style: pw.TextStyle(
                         font: bold,
-                        fontSize: 12,
+                        fontSize: 11.5,
                         color: PdfColors.white,
                       ),
                     ),
                     pw.Text(
                       'التاريخ: $dateStr',
                       style: const pw.TextStyle(
-                        fontSize: 10,
+                        fontSize: 9.5,
                         color: PdfColors.grey300,
                       ),
                     ),
                     pw.Text(
-                      'الحالة: ${order.status.arabicLabel}',
+                      'النوع: ${order.orderType.arabicLabel}',
                       style: pw.TextStyle(
                         font: bold,
                         fontSize: 10,
@@ -130,7 +153,7 @@ class PurchaseOrderPdfGenerator {
               ],
             ),
           ),
-          pw.SizedBox(height: 14),
+          pw.SizedBox(height: 12),
 
           // Supplier Box
           pw.Container(
@@ -144,89 +167,155 @@ class PurchaseOrderPdfGenerator {
               children: [
                 pw.Text(
                   'السادة / المورد: ${order.supplierName.isNotEmpty ? order.supplierName : order.supplierId}',
-                  style: pw.TextStyle(font: bold, fontSize: 12),
+                  style: pw.TextStyle(font: bold, fontSize: 11.5),
                 ),
                 pw.Text(
-                  'إجمالي البنود: ${order.items.length} (المتوفر: ${order.availableItemsCount})',
-                  style: const pw.TextStyle(fontSize: 11),
+                  'عدد البنود: ${order.items.length}',
+                  style: pw.TextStyle(font: bold, fontSize: 10.5),
                 ),
               ],
             ),
           ),
           pw.SizedBox(height: 14),
 
-          // Items Table
-          pw.TableHelper.fromTextArray(
-            context: context,
-            border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
-            headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
-            headerStyle: pw.TextStyle(font: bold, fontSize: 9.5),
-            cellStyle: const pw.TextStyle(fontSize: 9.5),
-            cellAlignment: pw.Alignment.centerRight,
-            headers: [
-              'الإجمالي',
-              'سعر الوحدة',
-              'المتوفر لدى المورد',
-              'المطلوب',
-              'الوحدة',
-              'ملاحظات الورشة / المورد',
-              'الصنف والوصف',
-              '#',
-            ],
-            data: List.generate(order.items.length, (index) {
-              final item = order.items[index];
-              final reqStr = _fmt(item.requestedQty);
-              final suppliedStr = !item.isAvailable
-                  ? 'غير متوفر (0)'
-                  : _fmt(item.qty);
-              final priceStr = item.isAvailable && item.unitPrice > 0
-                  ? '${item.unitPrice.toStringAsFixed(2)} ${order.currency}'
-                  : '-';
-              final totalStr = item.isAvailable && item.lineTotal > 0
-                  ? '${item.lineTotal.toStringAsFixed(2)} ${order.currency}'
-                  : '-';
-              final noteStr = [
-                if (item.note.isNotEmpty) item.note,
-                if (item.supplierNote.isNotEmpty)
-                  'رد المورد: ${item.supplierNote}',
-              ].join(' | ');
-
-              return [
-                totalStr,
-                priceStr,
-                suppliedStr,
-                reqStr,
-                CatalogUnit.arabicLabel(item.unit),
-                noteStr.isEmpty ? '-' : noteStr,
-                item.nameArabic,
-                '${index + 1}',
-              ];
-            }),
-          ),
-          pw.SizedBox(height: 14),
-
-          if (order.computedTotal > 0)
-            pw.Align(
-              alignment: pw.Alignment.centerLeft,
-              child: pw.Container(
-                padding: const pw.EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                decoration: pw.BoxDecoration(
-                  color: PdfColors.amber50,
-                  border: pw.Border.all(color: PdfColors.amber700),
-                  borderRadius: pw.BorderRadius.circular(6),
-                ),
-                child: pw.Text(
-                  'الإجمالي الكلي للتسعيرة: ${order.computedTotal.toStringAsFixed(2)} ${order.currency}',
-                  style: pw.TextStyle(font: bold, fontSize: 12),
-                ),
-              ),
+          if (isGlassOrder) ...[
+            // Glass Order Table (النوع، السماكة، المقاسات، العدد)
+            pw.Text(
+              'تفاصيل طلبية الزجاج',
+              style: pw.TextStyle(font: bold, fontSize: 12),
             ),
+            pw.SizedBox(height: 6),
+            pw.TableHelper.fromTextArray(
+              context: context,
+              border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColors.grey200),
+              headerStyle: pw.TextStyle(font: bold, fontSize: 9.5),
+              cellStyle: const pw.TextStyle(fontSize: 9.5),
+              cellAlignment: pw.Alignment.centerRight,
+              headers: [
+                'ملاحظات',
+                'العدد',
+                'المقاسات (عرض × ارتفاع سم)',
+                'السماكة (ملم)',
+                'نوع الزجاج',
+                '#',
+              ],
+              data: List.generate(order.items.length, (index) {
+                final item = order.items[index];
+                final typeStr = item.glassType.isNotEmpty
+                    ? item.glassType
+                    : item.nameArabic;
+                final thickStr = item.glassThicknessMm > 0
+                    ? '${_fmt(item.glassThicknessMm)} ملم'
+                    : '-';
+                final dimsStr = (item.paneWidthCm > 0 && item.paneHeightCm > 0)
+                    ? '${_fmt(item.paneWidthCm)} × ${_fmt(item.paneHeightCm)} سم'
+                    : '-';
+                final countStr = item.paneCount > 0
+                    ? '${item.paneCount} لوح'
+                    : '${_fmt(item.qty)} ${CatalogUnit.arabicLabel(item.unit)}';
+                return [
+                  item.note.isEmpty ? '-' : item.note,
+                  countStr,
+                  dimsStr,
+                  thickStr,
+                  typeStr,
+                  '${index + 1}',
+                ];
+              }),
+            ),
+          ] else ...[
+            // Aluminum Order Section 1: Aluminum Profiles (رقم البروفيل، اللون، الطول، عدد البارات)
+            if (profiles.isNotEmpty) ...[
+              pw.Text(
+                'أولاً: بروفيلات الألمنيوم',
+                style: pw.TextStyle(font: bold, fontSize: 12),
+              ),
+              pw.SizedBox(height: 6),
+              pw.TableHelper.fromTextArray(
+                context: context,
+                border:
+                    pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
+                headerDecoration:
+                    const pw.BoxDecoration(color: PdfColors.grey200),
+                headerStyle: pw.TextStyle(font: bold, fontSize: 9.5),
+                cellStyle: const pw.TextStyle(fontSize: 9.5),
+                cellAlignment: pw.Alignment.centerRight,
+                headers: [
+                  'ملاحظات',
+                  'عدد البارات',
+                  'الطول (سم)',
+                  'اللون',
+                  'رقم البروفيل',
+                  'اسم البروفيل',
+                  '#',
+                ],
+                data: List.generate(profiles.length, (index) {
+                  final item = profiles[index];
+                  final codeStr = item.profileCode.isNotEmpty
+                      ? item.profileCode
+                      : item.itemId;
+                  final colorStr =
+                      item.color.isNotEmpty ? item.color : '-';
+                  final lenStr = item.barLengthCm > 0
+                      ? '${_fmt(item.barLengthCm)} سم'
+                      : '660 سم';
+                  return [
+                    item.note.isEmpty ? '-' : item.note,
+                    '${_fmt(item.qty)} بار',
+                    lenStr,
+                    colorStr,
+                    codeStr,
+                    item.nameArabic,
+                    '${index + 1}',
+                  ];
+                }),
+              ),
+              pw.SizedBox(height: 14),
+            ],
+
+            // Aluminum Order Section 2: Accessories & Rubber/Gaskets
+            if (extras.isNotEmpty) ...[
+              pw.Text(
+                'ثانياً: الإكسسوارات والكاوتشوك واللوازم',
+                style: pw.TextStyle(font: bold, fontSize: 12),
+              ),
+              pw.SizedBox(height: 6),
+              pw.TableHelper.fromTextArray(
+                context: context,
+                border:
+                    pw.TableBorder.all(color: PdfColors.grey400, width: 0.6),
+                headerDecoration:
+                    const pw.BoxDecoration(color: PdfColors.grey200),
+                headerStyle: pw.TextStyle(font: bold, fontSize: 9.5),
+                cellStyle: const pw.TextStyle(fontSize: 9.5),
+                cellAlignment: pw.Alignment.centerRight,
+                headers: [
+                  'ملاحظات',
+                  'الكمية',
+                  'الوحدة',
+                  'التصنيف',
+                  'الصنف',
+                  '#',
+                ],
+                data: List.generate(extras.length, (index) {
+                  final item = extras[index];
+                  return [
+                    item.note.isEmpty ? '-' : item.note,
+                    _fmt(item.qty),
+                    CatalogUnit.arabicLabel(item.unit),
+                    RequirementLine.categoryLabelArabic(item.category),
+                    item.nameArabic,
+                    '${index + 1}',
+                  ];
+                }),
+              ),
+            ],
+          ],
 
           if (order.notes.isNotEmpty) ...[
-            pw.SizedBox(height: 10),
+            pw.SizedBox(height: 12),
             pw.Container(
               width: double.infinity,
               padding: const pw.EdgeInsets.all(10),
@@ -237,22 +326,6 @@ class PurchaseOrderPdfGenerator {
               child: pw.Text(
                 'ملاحظات الورشة: ${order.notes}',
                 style: const pw.TextStyle(fontSize: 10),
-              ),
-            ),
-          ],
-
-          if (order.supplierResponseNote.isNotEmpty) ...[
-            pw.SizedBox(height: 8),
-            pw.Container(
-              width: double.infinity,
-              padding: const pw.EdgeInsets.all(10),
-              decoration: pw.BoxDecoration(
-                color: PdfColors.amber50,
-                borderRadius: pw.BorderRadius.circular(6),
-              ),
-              child: pw.Text(
-                'ملاحظات ورد المورد: ${order.supplierResponseNote}',
-                style: pw.TextStyle(font: bold, fontSize: 10),
               ),
             ),
           ],

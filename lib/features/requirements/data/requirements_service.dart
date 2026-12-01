@@ -98,10 +98,14 @@ class RequirementsService {
     final accessoryNames = <String, String>{};
     final accessoryUnits = <String, String>{};
 
-    // Group glass by (glassType, thicknessMm, glazingMode)
+    // Group glass by (glassType, thicknessMm, glazingMode, paneW, paneH)
     final glassAreaByKey = <String, double>{};
     final glassPanesByKey = <String, int>{};
     final glassLabelByKey = <String, String>{};
+    final glassTypeByKey = <String, String>{};
+    final glassThickByKey = <String, double>{};
+    final glassWidthByKey = <String, double>{};
+    final glassHeightByKey = <String, double>{};
 
     // Group mesh roll demands by (meshType, rollWidthCm)
     final meshScreensByKey = <String, int>{};
@@ -191,7 +195,7 @@ class RequirementsService {
         );
       }
 
-      // 2. Collect glass area & pane counts per glass type
+      // 2. Collect glass area, exact pane dimensions & counts per glass spec
       if (calc.glass.quantity > 0 &&
           calc.glass.paneWidthCm > 0 &&
           calc.glass.paneHeightCm > 0) {
@@ -203,14 +207,23 @@ class RequirementsService {
         final gType = effGlassType.isNotEmpty ? effGlassType : 'clear';
         final gThick = effGlassThick.toInt();
         final gMode = effGlazingMode.isNotEmpty ? effGlazingMode : 'single';
-        final key = 'glass_pane_${gType}_${gThick}mm_$gMode';
+        final paneW = double.parse(calc.glass.paneWidthCm.toStringAsFixed(1));
+        final paneH = double.parse(calc.glass.paneHeightCm.toStringAsFixed(1));
+        final key =
+            'glass_pane_${gType}_${gThick}mm_${gMode}_${paneW}x$paneH';
 
         glassPanesByKey[key] = (glassPanesByKey[key] ?? 0) + panes;
         if (areaM2 > 0) {
           glassAreaByKey[key] = (glassAreaByKey[key] ?? 0.0) + areaM2;
         }
+        final typeLabel =
+            '${_glassTypeArabic(gType)} (${_glazingModeArabic(gMode)})';
+        glassTypeByKey[key] = typeLabel;
+        glassThickByKey[key] = effGlassThick;
+        glassWidthByKey[key] = paneW;
+        glassHeightByKey[key] = paneH;
         glassLabelByKey[key] =
-            'زجاج ${_glassTypeArabic(gType)} $gThick ملم (${_glazingModeArabic(gMode)})';
+            'زجاج $typeLabel $gThick ملم — $paneW×$paneH سم';
       }
 
       // 3. Collect accessories (color-matched for visible handles & plugs)
@@ -237,6 +250,7 @@ class RequirementsService {
     final remnantsUsedByItemColor = <String, int>{};
     final barItemCodes = <String, String>{};
     final barColors = <String, String>{};
+    final barLengthByKey = <String, double>{};
 
     for (final bar in optResult.barPlans) {
       final normColor = normalizeProfileColor(bar.color);
@@ -244,6 +258,8 @@ class RequirementsService {
       final key = '$barCode::$normColor';
       barItemCodes[key] = barCode;
       barColors[key] = normColor;
+      barLengthByKey[key] =
+          bar.totalBarLengthCm > 0 ? bar.totalBarLengthCm : 660.0;
       if (bar.isFromRemnant) {
         remnantsUsedByItemColor[key] =
             (remnantsUsedByItemColor[key] ?? 0) + 1;
@@ -257,6 +273,7 @@ class RequirementsService {
       final key = entry.key;
       final itemCode = barItemCodes[key]!;
       final barColor = barColors[key]!;
+      final barLengthCm = barLengthByKey[key] ?? 660.0;
       final barsNeeded = entry.value;
       if (barsNeeded <= 0) continue;
 
@@ -276,6 +293,8 @@ class RequirementsService {
       final baseName = cat?.arabicName ??
           '${itemArabicNames[itemCode] ?? itemCode} (قضيب 6.6م)';
       final colorLabel = profileColorLabelAr(barColor);
+      final profileCode =
+          (cat != null && cat.code.trim().isNotEmpty) ? cat.code.trim() : itemCode;
 
       lines.add(
         RequirementLine(
@@ -292,22 +311,29 @@ class RequirementsService {
           unit: 'bar',
           note: noteParts.join(' · '),
           source: 'auto',
+          profileCode: profileCode,
+          color: colorLabel,
+          barLengthCm: barLengthCm,
           createdAt: now,
           updatedAt: now,
         ),
       );
     }
 
-    // 2. Glass RequirementLines
+    // 2. Glass RequirementLines (Type, Thickness, Exact Dimensions, Pane Count)
     for (final entry in glassAreaByKey.entries) {
       final key = entry.key;
       final rawArea = entry.value;
       if (rawArea <= 0) continue;
 
       final glassCat = findCatalogByEngineCode(key);
-      final panes = glassPanesByKey[key] ?? 0;
+      final panes = glassPanesByKey[key] ?? 1;
       final roundedArea = double.parse(rawArea.toStringAsFixed(2));
       final reqQty = roundedArea > 0 ? roundedArea : 0.01;
+      final gType = glassTypeByKey[key] ?? 'شفاف (مفرد)';
+      final gThick = glassThickByKey[key] ?? 6.0;
+      final gW = glassWidthByKey[key] ?? 0.0;
+      final gH = glassHeightByKey[key] ?? 0.0;
 
       lines.add(
         RequirementLine(
@@ -322,8 +348,13 @@ class RequirementsService {
           inStockQty: 0,
           toBuyQty: reqQty,
           unit: 'm2',
-          note: 'عدد الألواح: $panes لوح',
+          note: 'المقاس: $gW×$gH سم • العدد: $panes لوح',
           source: 'auto',
+          glassType: gType,
+          glassThicknessMm: gThick,
+          paneWidthCm: gW,
+          paneHeightCm: gH,
+          paneCount: panes,
           createdAt: now,
           updatedAt: now,
         ),

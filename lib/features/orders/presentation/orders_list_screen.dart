@@ -19,7 +19,7 @@ class OrdersListScreen extends ConsumerStatefulWidget {
 }
 
 class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
-  String _selectedStatus = 'all';
+  String _selectedType = 'all';
 
   @override
   Widget build(BuildContext context) {
@@ -29,16 +29,16 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
     final workshopId = widget.initialWorkshopId?.isNotEmpty == true
         ? widget.initialWorkshopId!
         : (ref.watch(activeWorkshopIdProvider) ??
-              (workshops.isNotEmpty
-                  ? workshops.first.id
-                  : (currentUser?.workshopId ?? '')));
+            (workshops.isNotEmpty
+                ? workshops.first.id
+                : (currentUser?.workshopId ?? '')));
 
     final ordersAsync = ref.watch(workshopOrdersProvider(workshopId));
     final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('طلبات التوريد وعروض أسعار الموردين'),
+        title: const Text('طلبيات التوريد المرسلة للموردين'),
         actions: [
           IconButton(
             tooltip: 'دليل الموردين',
@@ -53,9 +53,14 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
       body: ordersAsync.when(
         data: (orders) {
           final filtered = orders.where((o) {
-            if (_selectedStatus == 'all') return true;
-            return o.status.name == _selectedStatus;
+            if (_selectedType == 'all') return true;
+            return o.orderType.name == _selectedType;
           }).toList();
+
+          final alCount =
+              orders.where((o) => o.orderType == OrderType.aluminum).length;
+          final glCount =
+              orders.where((o) => o.orderType == OrderType.glass).length;
 
           return ListView(
             padding: const EdgeInsets.all(20),
@@ -64,15 +69,17 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    _statusChip('الكل (${orders.length})', 'all'),
+                    _typeChip('الكل (${orders.length})', 'all'),
                     const SizedBox(width: 8),
-                    for (final st in OrderStatus.values) ...[
-                      _statusChip(
-                        '${st.arabicLabel} (${orders.where((o) => o.status == st).length})',
-                        st.name,
-                      ),
-                      const SizedBox(width: 8),
-                    ],
+                    _typeChip(
+                      'طلبيات الألمنيوم ($alCount)',
+                      OrderType.aluminum.name,
+                    ),
+                    const SizedBox(width: 8),
+                    _typeChip(
+                      'طلبيات الزجاج ($glCount)',
+                      OrderType.glass.name,
+                    ),
                   ],
                 ),
               ),
@@ -81,7 +88,7 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
                 const Center(
                   child: Padding(
                     padding: EdgeInsets.all(40),
-                    child: Text('لا توجد طلبات مطابقة للتصنيف المحدد'),
+                    child: Text('لا توجد طلبيات مرسلة في هذا التصنيف حالياً'),
                   ),
                 )
               else
@@ -92,13 +99,13 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('خطأ في تحميل الطلبات: $e')),
+        error: (e, _) => Center(child: Text('خطأ في تحميل الطلبيات: $e')),
       ),
     );
   }
 
-  Widget _statusChip(String label, String statusKey) {
-    final isSelected = _selectedStatus == statusKey;
+  Widget _typeChip(String label, String typeKey) {
+    final isSelected = _selectedType == typeKey;
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
@@ -108,7 +115,7 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
         color: isSelected ? AppColors.amberPrimary : null,
       ),
       onSelected: (selected) {
-        if (selected) setState(() => _selectedStatus = statusKey);
+        if (selected) setState(() => _selectedType = typeKey);
       },
     );
   }
@@ -119,9 +126,10 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
     String workshopId,
     ThemeData theme,
   ) {
-    final statusColor = _colorForStatus(order.status);
-    final dateStr = intl.DateFormat('yyyy-MM-dd HH:mm')
-        .format(order.createdAt ?? DateTime.now());
+    final isGlass = order.orderType == OrderType.glass;
+    final dateStr = order.createdAt != null
+        ? intl.DateFormat('yyyy-MM-dd HH:mm').format(order.createdAt!)
+        : '';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -131,138 +139,62 @@ class _OrdersListScreenState extends ConsumerState<OrdersListScreen> {
           '/dashboard/owner/orders/${order.id}?workshopId=$workshopId',
         ),
         child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
+          padding: const EdgeInsets.all(14),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          order.orderNumber,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'monospace',
-                          ),
-                        ),
-                        Text(
-                          '• ${order.supplierName.isNotEmpty ? order.supplierName : "مورد"}',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: statusColor, width: 0.8),
-                    ),
-                    child: Text(
-                      order.status.arabicLabel,
-                      style: TextStyle(
-                        fontSize: 11,
+              CircleAvatar(
+                backgroundColor:
+                    isGlass ? AppColors.glassBlue : AppColors.amberPrimary,
+                child: Icon(
+                  isGlass ? Icons.window_rounded : Icons.view_in_ar_rounded,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${order.orderNumber} — ${order.supplierName.isNotEmpty ? order.supplierName : order.supplierId}',
+                      style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.bold,
-                        color: statusColor,
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (order.projectName.trim().isNotEmpty) ...[
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.folder_outlined,
-                      size: 14,
-                      color: AppColors.amberPrimary,
-                    ),
-                    const SizedBox(width: 6),
+                    if (order.projectName.trim().isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'المشروع: ${order.projectName}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppColors.amberPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
                     Text(
-                      'المشروع: ${order.projectName}',
+                      'عدد البنود: ${order.items.length}${dateStr.isNotEmpty ? " • $dateStr" : ""}',
                       style: const TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
+                        color: AppColors.slate400,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-              ],
-              Wrap(
-                spacing: 16,
-                runSpacing: 4,
-                children: [
-                  Text(
-                    'المتوفر: ${order.availableItemsCount}/${order.items.length} صنف',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.slate400,
-                    ),
-                  ),
-                  if (order.computedTotal > 0)
-                    Text(
-                      'الإجمالي: ${order.computedTotal.toStringAsFixed(2)} ${order.currency}',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: AppColors.amberPrimary,
-                      ),
-                    ),
-                  Text(
-                    'التاريخ: $dateStr',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.slate400,
-                    ),
-                  ),
-                ],
               ),
-              if (order.supplierResponseNote.trim().isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  'ملاحظة المورد: ${order.supplierResponseNote}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: AppColors.glassBlueLight,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+              const SizedBox(width: 8),
+              Chip(
+                label: Text(
+                  order.orderType.arabicLabel,
+                  style: const TextStyle(fontSize: 11),
                 ),
-              ],
+              ),
             ],
           ),
         ),
       ),
     );
-  }
-
-  Color _colorForStatus(OrderStatus status) {
-    switch (status) {
-      case OrderStatus.draft:
-        return AppColors.slate400;
-      case OrderStatus.sent:
-        return AppColors.glassBlueLight;
-      case OrderStatus.quoted:
-        return AppColors.amberPrimary;
-      case OrderStatus.confirmed:
-        return AppColors.success;
-      case OrderStatus.preparing:
-        return AppColors.amberPrimary;
-      case OrderStatus.completed:
-        return AppColors.success;
-      case OrderStatus.cancelled:
-        return AppColors.error;
-    }
   }
 }

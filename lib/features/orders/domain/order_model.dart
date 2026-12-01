@@ -1,5 +1,29 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+enum OrderType {
+  aluminum,
+  glass;
+
+  String get arabicLabel {
+    switch (this) {
+      case OrderType.aluminum:
+        return 'طلبية ألمنيوم';
+      case OrderType.glass:
+        return 'طلبية زجاج';
+    }
+  }
+
+  static OrderType fromString(String? value) {
+    switch (value?.trim().toLowerCase()) {
+      case 'glass':
+        return OrderType.glass;
+      case 'aluminum':
+      default:
+        return OrderType.aluminum;
+    }
+  }
+}
+
 enum OrderStatus {
   draft,
   sent,
@@ -14,7 +38,7 @@ enum OrderStatus {
       case OrderStatus.draft:
         return 'مسودة';
       case OrderStatus.sent:
-        return 'مرسل للمورد (بانتظار الرد)';
+        return 'مُرسلة للمورد';
       case OrderStatus.quoted:
         return 'تم التسعير والرد من المورد';
       case OrderStatus.confirmed:
@@ -32,7 +56,7 @@ enum OrderStatus {
     for (final s in OrderStatus.values) {
       if (s.name == value) return s;
     }
-    return OrderStatus.draft;
+    return OrderStatus.sent;
   }
 }
 
@@ -51,6 +75,18 @@ class OrderLineItem {
   final String note;
   final String supplierNote;
 
+  // Structured Aluminum fields (Spec §4)
+  final String profileCode;
+  final String color;
+  final double barLengthCm;
+
+  // Structured Glass fields (Spec §4)
+  final String glassType;
+  final double glassThicknessMm;
+  final double paneWidthCm;
+  final double paneHeightCm;
+  final int paneCount;
+
   const OrderLineItem({
     required this.itemId,
     required this.nameArabic,
@@ -65,7 +101,20 @@ class OrderLineItem {
     this.unitId = '',
     this.note = '',
     this.supplierNote = '',
+    this.profileCode = '',
+    this.color = '',
+    this.barLengthCm = 0.0,
+    this.glassType = '',
+    this.glassThicknessMm = 0.0,
+    this.paneWidthCm = 0.0,
+    this.paneHeightCm = 0.0,
+    this.paneCount = 0,
   }) : requestedQty = requestedQty ?? qty;
+
+  bool get isAluminumProfile =>
+      category.trim().toLowerCase() == 'aluminum';
+
+  bool get isGlass => category.trim().toLowerCase() == 'glass';
 
   double get effectiveQty => isAvailable ? qty : 0.0;
 
@@ -88,6 +137,14 @@ class OrderLineItem {
     String? unitId,
     String? note,
     String? supplierNote,
+    String? profileCode,
+    String? color,
+    double? barLengthCm,
+    String? glassType,
+    double? glassThicknessMm,
+    double? paneWidthCm,
+    double? paneHeightCm,
+    int? paneCount,
   }) {
     return OrderLineItem(
       itemId: itemId ?? this.itemId,
@@ -103,6 +160,14 @@ class OrderLineItem {
       unitId: unitId ?? this.unitId,
       note: note ?? this.note,
       supplierNote: supplierNote ?? this.supplierNote,
+      profileCode: profileCode ?? this.profileCode,
+      color: color ?? this.color,
+      barLengthCm: barLengthCm ?? this.barLengthCm,
+      glassType: glassType ?? this.glassType,
+      glassThicknessMm: glassThicknessMm ?? this.glassThicknessMm,
+      paneWidthCm: paneWidthCm ?? this.paneWidthCm,
+      paneHeightCm: paneHeightCm ?? this.paneHeightCm,
+      paneCount: paneCount ?? this.paneCount,
     );
   }
 
@@ -116,12 +181,20 @@ class OrderLineItem {
       'qty': isAvailable ? qty : 0.0,
       'isAvailable': isAvailable,
       'unit': unit,
-      'unitPrice': unitPrice,
+      'unitPrice': 0.0, // Orders are strictly price-free (Spec §4)
       'projectId': projectId,
       'projectName': projectName,
       'unitId': unitId,
       'note': note,
       'supplierNote': supplierNote,
+      'profileCode': profileCode,
+      'color': color,
+      'barLengthCm': barLengthCm,
+      'glassType': glassType,
+      'glassThicknessMm': glassThicknessMm,
+      'paneWidthCm': paneWidthCm,
+      'paneHeightCm': paneHeightCm,
+      'paneCount': paneCount,
     };
   }
 
@@ -146,6 +219,14 @@ class OrderLineItem {
       unitId: map['unitId'] as String? ?? '',
       note: map['note'] as String? ?? '',
       supplierNote: map['supplierNote'] as String? ?? '',
+      profileCode: map['profileCode'] as String? ?? '',
+      color: map['color'] as String? ?? '',
+      barLengthCm: (map['barLengthCm'] as num?)?.toDouble() ?? 0.0,
+      glassType: map['glassType'] as String? ?? '',
+      glassThicknessMm: (map['glassThicknessMm'] as num?)?.toDouble() ?? 0.0,
+      paneWidthCm: (map['paneWidthCm'] as num?)?.toDouble() ?? 0.0,
+      paneHeightCm: (map['paneHeightCm'] as num?)?.toDouble() ?? 0.0,
+      paneCount: (map['paneCount'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -185,6 +266,8 @@ class OrderStatusHistoryEntry {
 class OrderModel {
   final String id;
   final String orderNumber;
+  final OrderType orderType;
+  final String batchGroupId;
   final String workshopId;
   final String workshopName;
   final String workshopPhone;
@@ -200,6 +283,7 @@ class OrderModel {
   final String idempotencyKey;
   final double totalAmount;
   final String currency;
+  final String pdfUrl;
   final String? confirmedBy;
   final DateTime? confirmedAt;
   final DateTime? createdAt;
@@ -209,6 +293,8 @@ class OrderModel {
   const OrderModel({
     required this.id,
     required this.orderNumber,
+    this.orderType = OrderType.aluminum,
+    this.batchGroupId = '',
     required this.workshopId,
     this.workshopName = '',
     this.workshopPhone = '',
@@ -217,13 +303,14 @@ class OrderModel {
     this.supplierName = '',
     this.projectId = '',
     this.projectName = '',
-    this.status = OrderStatus.draft,
+    this.status = OrderStatus.sent,
     required this.items,
     this.notes = '',
     this.supplierResponseNote = '',
     required this.idempotencyKey,
     this.totalAmount = 0.0,
     this.currency = 'SAR',
+    this.pdfUrl = '',
     this.confirmedBy,
     this.confirmedAt,
     this.createdAt,
@@ -239,16 +326,21 @@ class OrderModel {
   double get computedTotal =>
       items.fold<double>(0.0, (acc, item) => acc + item.lineTotal);
 
-  int get availableItemsCount => items.where((i) => i.isAvailable && i.qty > 0).length;
+  int get availableItemsCount =>
+      items.where((i) => i.isAvailable && i.qty > 0).length;
 
   int get unavailableItemsCount =>
       items.where((i) => !i.isAvailable || i.qty <= 0).length;
 
-  /// Formats an Arabic WhatsApp order summary (Spec §11).
-  String buildWhatsAppMessage() {
+  static String _fmtNum(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(1);
+
+  /// Formats a price-free Arabic WhatsApp order message (Spec §3 & §4).
+  /// Contains quantities and dimensions ONLY — zero prices.
+  String buildWhatsAppMessage({String? pdfDownloadUrl}) {
     final buffer = StringBuffer();
     buffer.writeln(
-      '*طلب توريد مواد — ${workshopName.isNotEmpty ? workshopName : "ورشة ألمنيوم"}*',
+      '*${orderType.arabicLabel} — ${workshopName.isNotEmpty ? workshopName : "ورشة ألمنيوم"}*',
     );
     buffer.writeln('رقم الطلب: $orderNumber');
     if (projectName.isNotEmpty) {
@@ -258,34 +350,56 @@ class OrderModel {
       buffer.writeln('المورد: $supplierName');
     }
     buffer.writeln('-------------------------');
-    for (final item in items) {
-      final q = item.isAvailable ? item.qty : item.requestedQty;
-      final qtyStr = q == q.roundToDouble()
-          ? q.toInt().toString()
-          : q.toStringAsFixed(2);
-      final availTag = !item.isAvailable ? ' [غير متوفر]' : '';
-      final priceTag = item.unitPrice > 0
-          ? ' — السعر: ${item.unitPrice.toStringAsFixed(2)} $currency'
-          : '';
-      final noteSuffix = item.note.isNotEmpty ? ' (${item.note})' : '';
-      final supNoteSuffix = item.supplierNote.isNotEmpty
-          ? ' [رد المورد: ${item.supplierNote}]'
-          : '';
-      buffer.writeln(
-        '• $qtyStr ${item.unit} — ${item.nameArabic}$availTag$priceTag$noteSuffix$supNoteSuffix',
-      );
+
+    if (orderType == OrderType.glass) {
+      for (final item in items) {
+        final typeStr =
+            item.glassType.isNotEmpty ? item.glassType : item.nameArabic;
+        final thickStr = item.glassThicknessMm > 0
+            ? ' | سماكة ${_fmtNum(item.glassThicknessMm)} ملم'
+            : '';
+        final dimsStr = (item.paneWidthCm > 0 && item.paneHeightCm > 0)
+            ? ' | المقاس: ${_fmtNum(item.paneWidthCm)}×${_fmtNum(item.paneHeightCm)} سم'
+            : '';
+        final countStr = item.paneCount > 0
+            ? ' | العدد: ${item.paneCount} لوح'
+            : ' | الكمية: ${_fmtNum(item.qty)} ${item.unit}';
+        buffer.writeln('• $typeStr$thickStr$dimsStr$countStr');
+      }
+    } else {
+      final profiles = items.where((i) => i.isAluminumProfile).toList();
+      final extras = items.where((i) => !i.isAluminumProfile).toList();
+
+      if (profiles.isNotEmpty) {
+        buffer.writeln('*بروفيلات الألمنيوم:*');
+        for (final item in profiles) {
+          final codeStr =
+              item.profileCode.isNotEmpty ? '[${item.profileCode}] ' : '';
+          final colorStr =
+              item.color.isNotEmpty ? ' | اللون: ${item.color}' : '';
+          final lenStr = item.barLengthCm > 0
+              ? ' | الطول: ${_fmtNum(item.barLengthCm)} سم'
+              : '';
+          buffer.writeln(
+            '• $codeStr${item.nameArabic}$colorStr$lenStr | العدد: ${_fmtNum(item.qty)} بار',
+          );
+        }
+      }
+      if (extras.isNotEmpty) {
+        if (profiles.isNotEmpty) buffer.writeln('');
+        buffer.writeln('*الإكسسوارات والكاوتشوك:*');
+        for (final item in extras) {
+          final noteSuffix = item.note.isNotEmpty ? ' (${item.note})' : '';
+          buffer.writeln(
+            '• ${item.nameArabic} — ${_fmtNum(item.qty)} ${item.unit}$noteSuffix',
+          );
+        }
+      }
     }
+
     buffer.writeln('-------------------------');
-    if (computedTotal > 0) {
-      buffer.writeln(
-        'الإجمالي الكلي: ${computedTotal.toStringAsFixed(2)} $currency',
-      );
-    }
     if (notes.isNotEmpty) {
       buffer.writeln('ملاحظات الورشة: $notes');
-    }
-    if (supplierResponseNote.isNotEmpty) {
-      buffer.writeln('رد وملاحظات المورد: $supplierResponseNote');
     }
     if (workshopLocation.isNotEmpty) {
       buffer.writeln('الموقع: $workshopLocation');
@@ -293,18 +407,45 @@ class OrderModel {
     if (workshopPhone.isNotEmpty) {
       buffer.writeln('هاتف الورشة: $workshopPhone');
     }
+
+    final resolvedPdf = (pdfDownloadUrl ?? pdfUrl).trim();
+    if (resolvedPdf.isNotEmpty) {
+      buffer.writeln('');
+      buffer.writeln('ملف الطلبية PDF:');
+      buffer.writeln(resolvedPdf);
+    }
+
     return buffer.toString().trim();
   }
 
-  Uri buildWhatsAppUri(String rawPhone) {
+  Uri buildWhatsAppUri(String rawPhone, {String? pdfDownloadUrl}) {
     final cleanPhone = rawPhone.replaceAll(RegExp(r'[^0-9]'), '');
-    final encoded = Uri.encodeComponent(buildWhatsAppMessage());
+    final encoded = Uri.encodeComponent(
+      buildWhatsAppMessage(pdfDownloadUrl: pdfDownloadUrl),
+    );
     return Uri.parse('https://wa.me/$cleanPhone?text=$encoded');
+  }
+
+  /// Builds a WhatsApp link for the Supplier to chat directly with the Workshop Owner.
+  Uri? buildSupplierToOwnerWhatsAppUri() {
+    final cleanPhone = workshopPhone.replaceAll(RegExp(r'[^0-9]'), '');
+    if (cleanPhone.isEmpty) return null;
+    final msg = StringBuffer();
+    msg.write('السلام عليكم');
+    if (workshopName.isNotEmpty) msg.write(' $workshopName');
+    msg.write('، بخصوص ${orderType.arabicLabel} رقم $orderNumber');
+    if (projectName.isNotEmpty) msg.write(' (مشروع: $projectName)');
+    msg.write(' الواردة عبر تطبيق مقياس.');
+    return Uri.parse(
+      'https://wa.me/$cleanPhone?text=${Uri.encodeComponent(msg.toString())}',
+    );
   }
 
   Map<String, dynamic> toMap() {
     return {
       'orderNumber': orderNumber,
+      'orderType': orderType.name,
+      'batchGroupId': batchGroupId,
       'workshopId': workshopId,
       'workshopName': workshopName,
       'workshopPhone': workshopPhone,
@@ -318,8 +459,9 @@ class OrderModel {
       'notes': notes,
       'supplierResponseNote': supplierResponseNote,
       'idempotencyKey': idempotencyKey,
-      'totalAmount': computedTotal,
+      'totalAmount': 0.0, // Price-free orders (Spec §4)
       'currency': currency,
+      'pdfUrl': pdfUrl,
       'statusHistory': statusHistory.map((h) => h.toMap()).toList(),
     };
   }
@@ -355,9 +497,18 @@ class OrderModel {
     final firstProjName =
         itemsList.isNotEmpty ? itemsList.first.projectName : '';
 
+    final explicitType = map['orderType'] as String?;
+    final inferredType = explicitType != null
+        ? OrderType.fromString(explicitType)
+        : (itemsList.isNotEmpty && itemsList.every((i) => i.isGlass)
+            ? OrderType.glass
+            : OrderType.aluminum);
+
     return OrderModel(
       id: docId ?? (map['id'] as String? ?? ''),
       orderNumber: map['orderNumber'] as String? ?? 'PO-0000',
+      orderType: inferredType,
+      batchGroupId: map['batchGroupId'] as String? ?? '',
       workshopId: map['workshopId'] as String? ?? '',
       workshopName: map['workshopName'] as String? ?? '',
       workshopPhone: map['workshopPhone'] as String? ?? '',
@@ -373,6 +524,7 @@ class OrderModel {
       idempotencyKey: map['idempotencyKey'] as String? ?? '',
       totalAmount: (map['totalAmount'] as num?)?.toDouble() ?? 0.0,
       currency: map['currency'] as String? ?? 'SAR',
+      pdfUrl: map['pdfUrl'] as String? ?? '',
       confirmedBy: map['confirmedBy'] as String?,
       confirmedAt: parseDate(map['confirmedAt']),
       createdAt: parseDate(map['createdAt']),

@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../app/theme/app_colors.dart';
 import '../../auth/presentation/controllers/auth_controller.dart';
 import '../../catalog/data/catalog_repository.dart';
 import '../../catalog/domain/catalog_item.dart';
 import '../../orders/data/orders_repository.dart';
+import '../../orders/data/whatsapp_order_dispatcher.dart';
 import '../../orders/domain/order_model.dart';
-import '../../pricing/data/pricing_repository.dart';
 import '../../projects/presentation/widgets/project_stepper_bar.dart';
 import '../../rules/data/rules_repository.dart';
 import '../../suppliers/data/suppliers_repository.dart';
@@ -26,9 +27,11 @@ class CartScreen extends ConsumerStatefulWidget {
 }
 
 class _CartScreenState extends ConsumerState<CartScreen> {
-  String? _selectedSupplierId;
+  // Per-order selection (never fixed in advance — Spec §2)
+  String? _selectedAluminumSupplierId;
+  String? _selectedGlassSupplierId;
   final TextEditingController _orderNotesCtrl = TextEditingController();
-  bool _isCreatingOrder = false;
+  bool _isSendingOrders = false;
 
   @override
   void dispose() {
@@ -59,21 +62,26 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     );
 
     final cartAsync = ref.watch(workshopCartProvider(workshopId));
-    final suppliers = ref.watch(suppliersListProvider).value ?? [];
+    final aluminumSuppliers = ref.watch(aluminumSuppliersProvider);
+    final glassSuppliers = ref.watch(glassSuppliersProvider);
     final catalogItems = ref.watch(activeCatalogItemsProvider).value ?? [];
 
-    final effectiveSupplierId = (_selectedSupplierId != null &&
-            suppliers.any((s) => s.id == _selectedSupplierId))
-        ? _selectedSupplierId!
-        : (suppliers.isNotEmpty ? suppliers.first.id : '');
+    // Ensure selected IDs still exist in active lists
+    final validAlSupplierId = (_selectedAluminumSupplierId != null &&
+            aluminumSuppliers.any((s) => s.id == _selectedAluminumSupplierId))
+        ? _selectedAluminumSupplierId
+        : null;
+    final validGlSupplierId = (_selectedGlassSupplierId != null &&
+            glassSuppliers.any((s) => s.id == _selectedGlassSupplierId))
+        ? _selectedGlassSupplierId
+        : null;
 
-    final selectedSupplier = suppliers.firstWhere(
-      (s) => s.id == effectiveSupplierId,
-      orElse: () => const Supplier(id: '', name: 'مورد غير محدد'),
-    );
-
-    final supplierPrices =
-        ref.watch(supplierPricesProvider(effectiveSupplierId)).value ?? {};
+    final selectedAlSupplier = validAlSupplierId != null
+        ? aluminumSuppliers.firstWhere((s) => s.id == validAlSupplierId)
+        : null;
+    final selectedGlSupplier = validGlSupplierId != null
+        ? glassSuppliers.firstWhere((s) => s.id == validGlSupplierId)
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -106,7 +114,6 @@ class _CartScreenState extends ConsumerState<CartScreen> {
               context,
               workshopId,
               catalogItems,
-              effectiveSupplierId,
             ),
           ),
         ],
@@ -149,6 +156,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                       .where((i) => i.sourceProjectId == widget.projectId)
                       .toList()
                   : rawItems;
+
           if (items.isEmpty) {
             return Center(
               child: Padding(
@@ -171,7 +179,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'يمكنك تجميع قضبان الألمنيوم والزجاج والإكسسوارات تلقائياً من صفحة المشروع أو خطة التقطيع، أو إضافة أصناف يدوياً.',
+                      'يمكنك تجميع بروفيلات الألمنيوم والزجاج والإكسسوارات والكاوتشوك تلقائياً من صفحة المشروع أو إضافة أصناف يدوياً.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: AppColors.slate400),
                     ),
@@ -187,7 +195,6 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                             context,
                             workshopId,
                             catalogItems,
-                            effectiveSupplierId,
                           ),
                         ),
                         OutlinedButton.icon(
@@ -205,19 +212,24 @@ class _CartScreenState extends ConsumerState<CartScreen> {
             );
           }
 
-          var estimatedTotal = 0.0;
-          for (final item in items) {
-            final price =
-                supplierPrices[item.itemId]?.price ?? item.unitPrice;
-            estimatedTotal += item.qty * price;
-          }
+          // Automatic Split into Aluminum Order + Glass Order (Spec §2)
+          final aluminumItems =
+              items.where((i) => !i.isGlassCategory).toList();
+          final glassItems = items.where((i) => i.isGlassCategory).toList();
+
+          final canSend = !_isSendingOrders &&
+              (aluminumItems.isEmpty || selectedAlSupplier != null) &&
+              (glassItems.isEmpty || selectedGlSupplier != null);
 
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
             children: [
-              // Compact non-deduction policy strip (Spec §11 & §15)
+              // Split & No-Price Info Banner
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: AppColors.glassBlue.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(11),
@@ -226,17 +238,22 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                   ),
                 ),
                 child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(
-                      Icons.info_outline_rounded,
+                      Icons.call_split_rounded,
                       color: AppColors.glassBlueLight,
-                      size: 17,
+                      size: 18,
                     ),
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'لا يُخصم من مخزون المورد إلا عند تأكيد الطلب الرسمي.',
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                        'تُقسم الطلبية تلقائياً إلى (طلبية ألمنيوم) و(طلبية زجاج) بدون أسعار — اختر المورد لكل جزء (موردَين مختلفَين أو نفس المورد الشامل).',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          height: 1.4,
+                        ),
                       ),
                     ),
                   ],
@@ -244,78 +261,12 @@ class _CartScreenState extends ConsumerState<CartScreen> {
               ),
               const SizedBox(height: 12),
 
-              // Supplier Selector Card (Zero-overflow isExpanded dropdown)
-              if (suppliers.isNotEmpty)
-                Card(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? AppColors.darkBorder
-                          : AppColors.lightBorder,
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'المورد المستهدف لإصدار أمر الشراء:',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<String>(
-                          isExpanded: true,
-                          initialValue: effectiveSupplierId,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            prefixIcon: Icon(
-                              Icons.local_shipping_outlined,
-                              size: 19,
-                            ),
-                            isDense: true,
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 10,
-                            ),
-                          ),
-                          items: suppliers
-                              .map(
-                                (s) => DropdownMenuItem(
-                                  value: s.id,
-                                  child: Text(
-                                    s.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(() => _selectedSupplierId = val);
-                            }
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 14),
-
-              // Cart Items Header
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
+              // Clear Cart Row
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'البنود المجمعة في السلة (${items.length})',
+                    'إجمالي البنود (${items.length})',
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
@@ -343,228 +294,125 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 6),
 
-              // Items List
-              ...items.map((item) {
-                final priceObj = supplierPrices[item.itemId];
-                final effectivePrice = priceObj?.price ?? item.unitPrice;
-                final lineTotal = effectivePrice * item.qty;
+              // PART 1: Aluminum Order (Profiles + Accessories + Rubber/Gaskets)
+              if (aluminumItems.isNotEmpty) ...[
+                _buildSplitOrderSection(
+                  context: context,
+                  workshopId: workshopId,
+                  title: 'طلبية الألمنيوم (البروفيلات والإكسسوارات والكاوتشوك)',
+                  icon: Icons.view_in_ar_rounded,
+                  accentColor: AppColors.amberPrimary,
+                  items: aluminumItems,
+                  eligibleSuppliers: aluminumSuppliers,
+                  selectedSupplierId: validAlSupplierId,
+                  onSupplierChanged: (val) =>
+                      setState(() => _selectedAluminumSupplierId = val),
+                  shortcutSameComprehensive:
+                      glassItems.isNotEmpty &&
+                              selectedAlSupplier?.type ==
+                                  SupplierType.comprehensive &&
+                              validGlSupplierId != validAlSupplierId
+                          ? () => setState(
+                                () => _selectedGlassSupplierId =
+                                    validAlSupplierId,
+                              )
+                          : null,
+                  shortcutLabel: 'إرسال طلبية الزجاج لنفس المورد الشامل أيضاً',
+                ),
+                const SizedBox(height: 14),
+              ],
 
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    item.nameArabic,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 4,
-                                    children: [
-                                      Text(
-                                        'الوحدة: ${CatalogUnit.arabicLabel(item.unit)}',
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: AppColors.slate400,
-                                        ),
-                                      ),
-                                      if (item.sourceProjectName.isNotEmpty)
-                                        Text(
-                                          '• المشروع: ${item.sourceProjectName}',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: AppColors.amberPrimary,
-                                          ),
-                                        ),
-                                      if (effectivePrice > 0)
-                                        Text(
-                                          '• السعر: ${effectivePrice.toStringAsFixed(2)} SAR (الإجمالي: ${lineTotal.toStringAsFixed(2)} SAR)',
-                                          style: const TextStyle(
-                                            fontSize: 12,
-                                            color: AppColors.success,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  if (item.note.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                        'ملاحظة: ${item.note}',
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          color: AppColors.slate400,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'تعديل الكمية أو الملاحظة',
-                              icon: const Icon(Icons.edit_outlined, size: 18),
-                              onPressed: () => _showEditCartItemDialog(
-                                context,
-                                workshopId,
-                                item,
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'حذف من السلة',
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                color: AppColors.error,
-                                size: 18,
-                              ),
-                              onPressed: () => ref
-                                  .read(cartRepositoryProvider)
-                                  .deleteCartItem(workshopId, item.id),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.remove_circle_outline),
-                              onPressed: item.qty > 1
-                                  ? () => ref
-                                      .read(cartRepositoryProvider)
-                                      .saveCartItem(
-                                        workshopId,
-                                        item.copyWith(qty: item.qty - 1),
-                                      )
-                                  : null,
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.amberPrimary.withValues(
-                                  alpha: 0.14,
-                                ),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                item.qty == item.qty.roundToDouble()
-                                    ? '${item.qty.toInt()} ${CatalogUnit.arabicLabel(item.unit)}'
-                                    : '${item.qty.toStringAsFixed(2)} ${CatalogUnit.arabicLabel(item.unit)}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.add_circle_outline),
-                              onPressed: () => ref
-                                  .read(cartRepositoryProvider)
-                                  .saveCartItem(
-                                    workshopId,
-                                    item.copyWith(qty: item.qty + 1),
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
+              // PART 2: Glass Order
+              if (glassItems.isNotEmpty) ...[
+                _buildSplitOrderSection(
+                  context: context,
+                  workshopId: workshopId,
+                  title: 'طلبية الزجاج (النوع، السماكة، المقاسات، العدد)',
+                  icon: Icons.window_rounded,
+                  accentColor: AppColors.glassBlue,
+                  items: glassItems,
+                  eligibleSuppliers: glassSuppliers,
+                  selectedSupplierId: validGlSupplierId,
+                  onSupplierChanged: (val) =>
+                      setState(() => _selectedGlassSupplierId = val),
+                  shortcutSameComprehensive:
+                      aluminumItems.isNotEmpty &&
+                              selectedGlSupplier?.type ==
+                                  SupplierType.comprehensive &&
+                              validAlSupplierId != validGlSupplierId
+                          ? () => setState(
+                                () => _selectedAluminumSupplierId =
+                                    validGlSupplierId,
+                              )
+                          : null,
+                  shortcutLabel: 'إرسال طلبية الألمنيوم لنفس المورد الشامل أيضاً',
+                ),
+                const SizedBox(height: 14),
+              ],
 
-              const SizedBox(height: 12),
+              // General Notes
               TextField(
                 controller: _orderNotesCtrl,
                 maxLines: 2,
                 decoration: const InputDecoration(
-                  labelText: 'ملاحظات عامة على الطلب للمورد (اختياري)',
-                  hintText: 'مثال: يرجى التوريد صباح الغد مع مراعاة التغليف...',
+                  labelText: 'ملاحظات عامة على الطلبية (اختياري)',
+                  hintText: 'مثال: يرجى تجهيز البارات والزجاج صباح الغد...',
                   border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 16),
 
-              // Summary & Checkout Buttons
-              Card(
-                color: AppColors.amberPrimary.withValues(alpha: 0.08),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (estimatedTotal > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            'الإجمالي التقديري حسب أسعار المورد: ${estimatedTotal.toStringAsFixed(2)} SAR',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 15,
-                              color: AppColors.amberPrimary,
-                            ),
-                          ),
+              // Primary Send CTA ("إرسال للمورد")
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                icon: _isSendingOrders
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
                         ),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        alignment: WrapAlignment.end,
-                        children: [
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.save_outlined),
-                            label: const Text('حفظ كمسودة طلب (Draft)'),
-                            onPressed: _isCreatingOrder
-                                ? null
-                                : () => _submitOrder(
-                                      context: context,
-                                      workshop: activeWorkshop,
-                                      supplier: selectedSupplier,
-                                      cartItems: items,
-                                      supplierPrices: supplierPrices,
-                                      initialStatus: OrderStatus.draft,
-                                      actorUid: ownerUid,
-                                    ),
-                          ),
-                          ElevatedButton.icon(
-                            icon: const Icon(Icons.send_rounded),
-                            label: const Text(
-                              'إصدار أمر التوريد للمورد (متابعة للواتساب / PDF)',
-                            ),
-                            onPressed: _isCreatingOrder
-                                ? null
-                                : () => _submitOrder(
-                                      context: context,
-                                      workshop: activeWorkshop,
-                                      supplier: selectedSupplier,
-                                      cartItems: items,
-                                      supplierPrices: supplierPrices,
-                                      initialStatus: OrderStatus.sent,
-                                      actorUid: ownerUid,
-                                    ),
-                          ),
-                        ],
-                      ),
-                    ],
+                      )
+                    : const Icon(Icons.send_rounded),
+                label: Text(
+                  _isSendingOrders
+                      ? 'جارٍ إرسال الطلبية وتجهيز ملف PDF...'
+                      : 'إرسال للمورد (في التطبيق + PDF على واتساب)',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14.5,
                   ),
                 ),
+                onPressed: canSend
+                    ? () => _sendSplitOrders(
+                          context: context,
+                          workshop: activeWorkshop,
+                          aluminumItems: aluminumItems,
+                          glassItems: glassItems,
+                          aluminumSupplier: selectedAlSupplier,
+                          glassSupplier: selectedGlSupplier,
+                          actorUid: ownerUid,
+                        )
+                    : null,
               ),
+              if (!canSend && !_isSendingOrders)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'يرجى اختيار المورد لكل طلبية قبل الإرسال.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.amberPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
             ],
           );
         },
@@ -574,73 +422,418 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     );
   }
 
-  Future<void> _submitOrder({
+  Widget _buildSplitOrderSection({
     required BuildContext context,
-    required WorkshopInfo workshop,
-    required Supplier supplier,
-    required List<CartItem> cartItems,
-    required Map<String, dynamic> supplierPrices,
-    required OrderStatus initialStatus,
-    required String actorUid,
-  }) async {
-    if (supplier.id.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('يرجى اختيار مورد أولاً')),
-      );
-      return;
+    required String workshopId,
+    required String title,
+    required IconData icon,
+    required Color accentColor,
+    required List<CartItem> items,
+    required List<Supplier> eligibleSuppliers,
+    required String? selectedSupplierId,
+    required ValueChanged<String?> onSupplierChanged,
+    VoidCallback? shortcutSameComprehensive,
+    String shortcutLabel = '',
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: accentColor.withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: accentColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, color: accentColor, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      Text(
+                        '${items.length} بند',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.slate400,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Per-order Supplier Picker
+            if (eligibleSuppliers.isEmpty)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'لا يوجد مورد معتمد متاح لهذا النوع حالياً. تواصل مع الأدمن لاعتماد مورد.',
+                  style: TextStyle(fontSize: 12, color: AppColors.error),
+                ),
+              )
+            else ...[
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                initialValue: selectedSupplierId,
+                hint: const Text('اختر المورد لهذه الطلبية *'),
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.local_shipping_outlined, size: 19),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 10,
+                  ),
+                ),
+                items: eligibleSuppliers
+                    .map(
+                      (s) => DropdownMenuItem(
+                        value: s.id,
+                        child: Text(
+                          '${s.name} (${s.type.arabicLabel})${s.displayRegion.isNotEmpty ? " — ${s.displayRegion}" : ""}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: onSupplierChanged,
+              ),
+              if (shortcutSameComprehensive != null) ...[
+                const SizedBox(height: 8),
+                ActionChip(
+                  avatar: const Icon(
+                    Icons.done_all_rounded,
+                    size: 16,
+                    color: AppColors.success,
+                  ),
+                  label: Text(
+                    shortcutLabel,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onPressed: shortcutSameComprehensive,
+                ),
+              ],
+            ],
+            const Divider(height: 22),
+
+            // Line Items (Quantities & Dimensions ONLY — NO prices)
+            ...items.map((item) => _buildCartItemRow(context, workshopId, item, isDark)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCartItemRow(
+    BuildContext context,
+    String workshopId,
+    CartItem item,
+    bool isDark,
+  ) {
+    final qtyStr = item.qty == item.qty.roundToDouble()
+        ? item.qty.toInt().toString()
+        : item.qty.toStringAsFixed(1);
+
+    final specChips = <String>[];
+    if (item.isGlassCategory) {
+      if (item.glassType.isNotEmpty) specChips.add('النوع: ${item.glassType}');
+      if (item.glassThicknessMm > 0) {
+        specChips.add('السماكة: ${item.glassThicknessMm.toStringAsFixed(0)} ملم');
+      }
+      if (item.paneWidthCm > 0 && item.paneHeightCm > 0) {
+        specChips.add(
+          'المقاس: ${item.paneWidthCm}×${item.paneHeightCm} سم',
+        );
+      }
+      if (item.paneCount > 0) specChips.add('العدد: ${item.paneCount} لوح');
+    } else {
+      if (item.profileCode.isNotEmpty) {
+        specChips.add('البروفيل: ${item.profileCode}');
+      }
+      if (item.color.isNotEmpty) specChips.add('اللون: ${item.color}');
+      if (item.barLengthCm > 0) {
+        specChips.add('الطول: ${item.barLengthCm.toStringAsFixed(0)} سم');
+      }
     }
 
-    setState(() => _isCreatingOrder = true);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: isDark
+            ? AppColors.darkSurface.withValues(alpha: 0.6)
+            : AppColors.lightSurface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.nameArabic,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    if (specChips.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        specChips.join(' • '),
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.slate400,
+                        ),
+                      ),
+                    ],
+                    if (item.note.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        'ملاحظة: ${item.note}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.slate400,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'تعديل الكمية أو الملاحظة',
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                onPressed: () =>
+                    _showEditCartItemDialog(context, workshopId, item),
+              ),
+              IconButton(
+                tooltip: 'حذف من السلة',
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: AppColors.error,
+                  size: 18,
+                ),
+                onPressed: () => ref
+                    .read(cartRepositoryProvider)
+                    .deleteCartItem(workshopId, item.id),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              IconButton(
+                icon: const Icon(Icons.remove_circle_outline, size: 20),
+                onPressed: item.qty > 1
+                    ? () => ref.read(cartRepositoryProvider).saveCartItem(
+                          workshopId,
+                          item.copyWith(qty: item.qty - 1),
+                        )
+                    : null,
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.amberPrimary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  item.isGlassCategory && item.paneCount > 0
+                      ? '${item.paneCount} لوح ($qtyStr ${CatalogUnit.arabicLabel(item.unit)})'
+                      : '$qtyStr ${CatalogUnit.arabicLabel(item.unit)}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.add_circle_outline, size: 20),
+                onPressed: () => ref.read(cartRepositoryProvider).saveCartItem(
+                      workshopId,
+                      item.copyWith(qty: item.qty + 1),
+                    ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _sendSplitOrders({
+    required BuildContext context,
+    required WorkshopInfo workshop,
+    required List<CartItem> aluminumItems,
+    required List<CartItem> glassItems,
+    required Supplier? aluminumSupplier,
+    required Supplier? glassSupplier,
+    required String actorUid,
+  }) async {
+    setState(() => _isSendingOrders = true);
     try {
-      final orderItems = cartItems.map((c) {
-        final priceObj = supplierPrices[c.itemId];
-        final frozenPrice =
-            priceObj != null ? (priceObj.price as double) : c.unitPrice;
-        return OrderLineItem(
-          itemId: c.itemId,
-          nameArabic: c.nameArabic,
-          qty: c.qty,
-          unit: c.unit,
-          unitPrice: frozenPrice,
-          projectId: c.sourceProjectId,
-          projectName: c.sourceProjectName,
-          unitId: c.sourceUnitId,
-          note: c.note,
+      final ordersRepo = ref.read(ordersRepositoryProvider);
+      final batchGroupId = 'batch_${DateTime.now().millisecondsSinceEpoch}';
+      final dispatchedEntries = <DispatchedOrderEntry>[];
+      final orderedCartIds = <String>[];
+
+      List<OrderLineItem> mapItems(List<CartItem> list) {
+        return list
+            .map(
+              (c) => OrderLineItem(
+                itemId: c.itemId,
+                nameArabic: c.nameArabic,
+                category: c.category,
+                qty: c.qty,
+                unit: c.unit,
+                unitPrice: 0.0, // Strictly price-free (Spec §4)
+                projectId: c.sourceProjectId,
+                projectName: c.sourceProjectName,
+                unitId: c.sourceUnitId,
+                note: c.note,
+                profileCode: c.profileCode,
+                color: c.color,
+                barLengthCm: c.barLengthCm,
+                glassType: c.glassType,
+                glassThicknessMm: c.glassThicknessMm,
+                paneWidthCm: c.paneWidthCm,
+                paneHeightCm: c.paneHeightCm,
+                paneCount: c.paneCount,
+              ),
+            )
+            .toList();
+      }
+
+      // 1. Create Aluminum Order (if aluminum/accessories/rubber items exist)
+      if (aluminumItems.isNotEmpty && aluminumSupplier != null) {
+        final alOrder = await ordersRepo.createOrder(
+          workshopId: workshop.id,
+          workshopName: workshop.name,
+          workshopPhone: workshop.phone,
+          workshopLocation: workshop.location,
+          supplierId: aluminumSupplier.id,
+          supplierName: aluminumSupplier.name,
+          items: mapItems(aluminumItems),
+          orderType: OrderType.aluminum,
+          batchGroupId: batchGroupId,
+          projectId: aluminumItems.first.sourceProjectId,
+          projectName: aluminumItems.first.sourceProjectName,
+          notes: _orderNotesCtrl.text.trim(),
+          initialStatus: OrderStatus.sent,
+          actorUid: actorUid,
         );
-      }).toList();
+        orderedCartIds.addAll(aluminumItems.map((e) => e.id));
 
-      final orderId = await ref.read(ordersRepositoryProvider).createOrder(
-            workshopId: workshop.id,
-            workshopName: workshop.name,
-            workshopPhone: workshop.phone,
-            workshopLocation: workshop.location,
-            supplierId: supplier.id,
-            supplierName: supplier.name,
-            items: orderItems,
-            notes: _orderNotesCtrl.text.trim(),
-            initialStatus: initialStatus,
-            actorUid: actorUid,
-          );
+        final entry = await WhatsAppOrderDispatcher.prepareAndUploadPdf(
+          order: alOrder,
+          supplier: aluminumSupplier,
+          ordersRepository: ordersRepo,
+        );
+        dispatchedEntries.add(entry);
+      }
 
-      // Clear ordered items from cart
-      await ref.read(cartRepositoryProvider).clearCartItems(
-            workshop.id,
-            itemIdsToDelete: cartItems.map((e) => e.id).toList(),
-          );
+      // 2. Create Glass Order (if glass items exist)
+      if (glassItems.isNotEmpty && glassSupplier != null) {
+        final glOrder = await ordersRepo.createOrder(
+          workshopId: workshop.id,
+          workshopName: workshop.name,
+          workshopPhone: workshop.phone,
+          workshopLocation: workshop.location,
+          supplierId: glassSupplier.id,
+          supplierName: glassSupplier.name,
+          items: mapItems(glassItems),
+          orderType: OrderType.glass,
+          batchGroupId: batchGroupId,
+          projectId: glassItems.first.sourceProjectId,
+          projectName: glassItems.first.sourceProjectName,
+          notes: _orderNotesCtrl.text.trim(),
+          initialStatus: OrderStatus.sent,
+          actorUid: actorUid,
+        );
+        orderedCartIds.addAll(glassItems.map((e) => e.id));
 
-      if (context.mounted) {
-        context.push(
-          '/dashboard/owner/orders/$orderId?workshopId=${workshop.id}',
+        final entry = await WhatsAppOrderDispatcher.prepareAndUploadPdf(
+          order: glOrder,
+          supplier: glassSupplier,
+          ordersRepository: ordersRepo,
+        );
+        dispatchedEntries.add(entry);
+      }
+
+      // 3. Clear ordered items from cart and reset per-order supplier picks
+      if (orderedCartIds.isNotEmpty) {
+        await ref.read(cartRepositoryProvider).clearCartItems(
+              workshop.id,
+              itemIdsToDelete: orderedCartIds,
+            );
+      }
+      if (mounted) {
+        setState(() {
+          _selectedAluminumSupplierId = null;
+          _selectedGlassSupplierId = null;
+          _orderNotesCtrl.clear();
+        });
+      }
+
+      // 4. Show simultaneous WhatsApp PDF dispatch dialog for the selected supplier(s) only
+      if (context.mounted && dispatchedEntries.isNotEmpty) {
+        await WhatsAppOrderDispatcher.showDispatchDialog(
+          context: context,
+          entries: dispatchedEntries,
+          onViewOrders: () {
+            if (context.mounted) {
+              context.push('/dashboard/owner/orders?workshopId=${workshop.id}');
+            }
+          },
         );
       }
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر إنشاء الطلب: $e')),
+          SnackBar(content: Text('تعذر إرسال الطلبية: $e')),
         );
       }
     } finally {
-      if (mounted) setState(() => _isCreatingOrder = false);
+      if (mounted) setState(() => _isSendingOrders = false);
     }
   }
 
@@ -661,7 +854,8 @@ class _CartScreenState extends ConsumerState<CartScreen> {
           children: [
             TextField(
               controller: qtyCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: InputDecoration(
                 labelText: 'الكمية (${CatalogUnit.arabicLabel(item.unit)})',
                 border: const OutlineInputBorder(),
@@ -703,7 +897,6 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     BuildContext context,
     String workshopId,
     List<CatalogItem> catalogItems,
-    String defaultSupplierId,
   ) async {
     if (catalogItems.isEmpty) return;
     var selectedItem = catalogItems.first;
@@ -787,7 +980,7 @@ class _CartScreenState extends ConsumerState<CartScreen> {
                         category: selectedItem.categoryId,
                         sourceProjectId: widget.projectId ?? '',
                         note: noteCtrl.text.trim(),
-                        suggestedSupplierId: defaultSupplierId,
+                        profileCode: selectedItem.code,
                       ),
                     );
                 if (ctx.mounted) Navigator.of(ctx).pop();
@@ -800,4 +993,3 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     );
   }
 }
-

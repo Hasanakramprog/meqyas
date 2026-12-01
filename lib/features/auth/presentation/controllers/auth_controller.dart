@@ -76,6 +76,23 @@ class AuthActionNotifier extends Notifier<AuthActionState> {
     }
   }
 
+  Future<bool> signUpSupplier(SupplierSignUpData data) async {
+    state = state.copyWith(isLoading: true, errorMessage: null, isSuccess: false);
+    try {
+      final repo = ref.read(authRepositoryProvider);
+      await repo.signUpSupplier(data);
+      state = state.copyWith(isLoading: false, isSuccess: true);
+      return true;
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: _translateError(e),
+        isSuccess: false,
+      );
+      return false;
+    }
+  }
+
   Future<bool> sendPasswordReset(String email) async {
     state = state.copyWith(isLoading: true, errorMessage: null, isSuccess: false);
     try {

@@ -71,8 +71,8 @@ class RouterNotifier extends ChangeNotifier {
       return '/auth/login';
     }
 
-    // 3. Email not verified
-    if (!user.isEmailVerified) {
+    // 3. Email not verified (suppliers skip email verification and go straight to Admin approval)
+    if (!user.isSupplier && !user.isEmailVerified) {
       if (isVerifyRoute) return null;
       return '/auth/verify-email';
     }

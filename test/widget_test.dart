@@ -31,6 +31,9 @@ class FakeAuthRepository implements AuthRepository {
   Future<void> signUp(SignUpData data) async {}
 
   @override
+  Future<void> signUpSupplier(SupplierSignUpData data) async {}
+
+  @override
   Future<void> verifyPhone(String code) async {}
 }
 

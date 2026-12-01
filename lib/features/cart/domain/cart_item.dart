@@ -14,6 +14,14 @@ class CartItem {
   final String sourceUnitId;
   final String note;
   final String suggestedSupplierId;
+  final String profileCode;
+  final String color;
+  final double barLengthCm;
+  final String glassType;
+  final double glassThicknessMm;
+  final double paneWidthCm;
+  final double paneHeightCm;
+  final int paneCount;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -31,9 +39,19 @@ class CartItem {
     this.sourceUnitId = '',
     this.note = '',
     this.suggestedSupplierId = '',
+    this.profileCode = '',
+    this.color = '',
+    this.barLengthCm = 0.0,
+    this.glassType = '',
+    this.glassThicknessMm = 0.0,
+    this.paneWidthCm = 0.0,
+    this.paneHeightCm = 0.0,
+    this.paneCount = 0,
     this.createdAt,
     this.updatedAt,
   });
+
+  bool get isGlassCategory => category.trim().toLowerCase() == 'glass';
 
   CartItem copyWith({
     String? id,
@@ -49,6 +67,14 @@ class CartItem {
     String? sourceUnitId,
     String? note,
     String? suggestedSupplierId,
+    String? profileCode,
+    String? color,
+    double? barLengthCm,
+    String? glassType,
+    double? glassThicknessMm,
+    double? paneWidthCm,
+    double? paneHeightCm,
+    int? paneCount,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -66,6 +92,14 @@ class CartItem {
       sourceUnitId: sourceUnitId ?? this.sourceUnitId,
       note: note ?? this.note,
       suggestedSupplierId: suggestedSupplierId ?? this.suggestedSupplierId,
+      profileCode: profileCode ?? this.profileCode,
+      color: color ?? this.color,
+      barLengthCm: barLengthCm ?? this.barLengthCm,
+      glassType: glassType ?? this.glassType,
+      glassThicknessMm: glassThicknessMm ?? this.glassThicknessMm,
+      paneWidthCm: paneWidthCm ?? this.paneWidthCm,
+      paneHeightCm: paneHeightCm ?? this.paneHeightCm,
+      paneCount: paneCount ?? this.paneCount,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -85,6 +119,14 @@ class CartItem {
       'sourceUnitId': sourceUnitId,
       'note': note,
       'suggestedSupplierId': suggestedSupplierId,
+      'profileCode': profileCode,
+      'color': color,
+      'barLengthCm': barLengthCm,
+      'glassType': glassType,
+      'glassThicknessMm': glassThicknessMm,
+      'paneWidthCm': paneWidthCm,
+      'paneHeightCm': paneHeightCm,
+      'paneCount': paneCount,
     };
   }
 
@@ -110,9 +152,16 @@ class CartItem {
       sourceUnitId: map['sourceUnitId'] as String? ?? '',
       note: map['note'] as String? ?? '',
       suggestedSupplierId: map['suggestedSupplierId'] as String? ?? '',
+      profileCode: map['profileCode'] as String? ?? '',
+      color: map['color'] as String? ?? '',
+      barLengthCm: (map['barLengthCm'] as num?)?.toDouble() ?? 0.0,
+      glassType: map['glassType'] as String? ?? '',
+      glassThicknessMm: (map['glassThicknessMm'] as num?)?.toDouble() ?? 0.0,
+      paneWidthCm: (map['paneWidthCm'] as num?)?.toDouble() ?? 0.0,
+      paneHeightCm: (map['paneHeightCm'] as num?)?.toDouble() ?? 0.0,
+      paneCount: (map['paneCount'] as num?)?.toInt() ?? 0,
       createdAt: parseDate(map['createdAt']),
       updatedAt: parseDate(map['updatedAt']),
     );
   }
 }
-

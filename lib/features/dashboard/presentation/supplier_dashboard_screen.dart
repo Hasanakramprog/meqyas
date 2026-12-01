@@ -1,16 +1,31 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../app/theme/app_colors.dart';
 import '../../../core/widgets/offline_sync_banner.dart';
 import '../../../core/widgets/theme_toggle_button.dart';
+import '../../auth/presentation/controllers/auth_controller.dart';
+import '../../orders/data/orders_repository.dart';
+import '../../suppliers/data/suppliers_repository.dart';
 
-class SupplierDashboardScreen extends StatelessWidget {
+class SupplierDashboardScreen extends ConsumerWidget {
   const SupplierDashboardScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final currentUser = ref.watch(currentUserProvider).value;
+    final supplierId = currentUser?.supplierId ?? '';
+    final supplier = ref.watch(supplierByIdProvider(supplierId)).value;
+    final orders = ref.watch(supplierOrdersProvider(supplierId)).value ?? [];
+
+    final companyName = supplier?.name.isNotEmpty == true
+        ? supplier!.name
+        : (currentUser?.fullName.isNotEmpty == true
+            ? currentUser!.fullName
+            : 'حساب المورد');
 
     return Scaffold(
       appBar: AppBar(
@@ -35,6 +50,7 @@ class SupplierDashboardScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // Supplier Profile Card
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
@@ -45,6 +61,7 @@ class SupplierDashboardScreen extends StatelessWidget {
                     ),
                   ),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
                         padding: const EdgeInsets.all(14),
@@ -52,114 +69,143 @@ class SupplierDashboardScreen extends StatelessWidget {
                           color: AppColors.glassBlue.withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Icon(Icons.local_shipping_rounded, color: AppColors.glassBlueLight, size: 28),
+                        child: const Icon(
+                          Icons.local_shipping_rounded,
+                          color: AppColors.glassBlueLight,
+                          size: 28,
+                        ),
                       ),
                       const SizedBox(width: 16),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'شركة التوريدات الوطنية للألمنيوم والملحقات',
-                              style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  companyName,
+                                  style: theme.textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                if (supplier != null)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.amberPrimary
+                                          .withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      'مورد ${supplier.type.arabicLabel}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.amberPrimary,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
-                             const SizedBox(height: 4),
-                             Text(
-                               'استقبال طلبات الورش • تحديد التوفر والكميات • التسعير اليدوي وإرسال العروض',
-                               style: theme.textTheme.bodySmall?.copyWith(
-                                 color: isDark ? AppColors.slate400 : AppColors.slate600,
-                               ),
-                             ),
-                           ],
-                         ),
-                       ),
-                     ],
-                   ),
-                 ),
-                 const SizedBox(height: 24),
-                 Text('إدارة الطلبات والتسعير', style: theme.textTheme.titleLarge),
-                 const SizedBox(height: 12),
-                 _buildSupplierGrid(context, isDark),
-               ],
-             ),
-           ),
-         ),
-       ),
-     );
-   }
-
-  Widget _buildSupplierGrid(BuildContext context, bool isDark) {
-    final items = [
-      {
-        'title': 'الطلبات الواردة من الورش وتسعيرها',
-        'desc':
-            'مراجعة طلبات الورش، تحديد توفر الأصناف، تعديل الكميات المتوفرة، إدخال الأسعار يدوياً وإرسال التسعيرة للورشة',
-        'icon': Icons.request_quote_rounded,
-        'color': AppColors.glassBlue,
-        'route': '/dashboard/supplier/orders',
-      },
-    ];
-
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: items.length,
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 440,
-        mainAxisSpacing: 14,
-        crossAxisSpacing: 14,
-        childAspectRatio: 2.5,
-      ),
-      itemBuilder: (context, index) {
-        final item = items[index];
-        final color = item['color'] as Color;
-        final route = item['route'] as String;
-        return Card(
-          child: InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => context.push(route),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(item['icon'] as IconData, color: color, size: 24),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        item['title'] as String,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
+                            const SizedBox(height: 6),
+                            Text(
+                              'استلام ومشاهدة طلبيات الورش بدون أسعار • تحميل ملف PDF • التواصل المباشر مع الورشة عبر واتساب',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: isDark
+                                    ? AppColors.slate400
+                                    : AppColors.slate600,
+                              ),
+                            ),
+                            if (supplier != null &&
+                                supplier.displayRegion.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  const Icon(
+                                    Icons.place_outlined,
+                                    size: 14,
+                                    color: AppColors.slate400,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    supplier.displayRegion,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.slate400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        item['desc'] as String,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: isDark ? AppColors.slate400 : AppColors.slate600,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text('الطلبيات الواردة', style: theme.textTheme.titleLarge),
+                const SizedBox(height: 12),
+                Card(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => context.push('/dashboard/supplier/orders'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: AppColors.glassBlue.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.inbox_rounded,
+                              color: AppColors.glassBlue,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'صندوق الطلبيات الواردة (${orders.length})',
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'عرض طلبيات الألمنيوم والزجاج الواردة بالكميات والمقاسات، تحميل PDF، والتواصل مع صاحب الورشة عبر واتساب.',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: isDark
+                                        ? AppColors.slate400
+                                        : AppColors.slate600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_left_rounded),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

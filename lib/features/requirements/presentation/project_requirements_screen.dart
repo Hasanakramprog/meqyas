@@ -2245,6 +2245,14 @@ class _ProjectRequirementsScreenState
             sourceProjectId: widget.projectId,
             sourceProjectName: project?.name ?? '',
             note: line.note,
+            profileCode: line.profileCode,
+            color: line.color,
+            barLengthCm: line.barLengthCm,
+            glassType: line.glassType,
+            glassThicknessMm: line.glassThicknessMm,
+            paneWidthCm: line.paneWidthCm,
+            paneHeightCm: line.paneHeightCm,
+            paneCount: line.paneCount,
             updatedAt: DateTime.now(),
           );
         }).toList();

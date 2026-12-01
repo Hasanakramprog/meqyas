@@ -1,16 +1,69 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users/{uid}
+//   - uid: string (optional, <= 128, immutable for non-admins)
+//   - email: string (optional, <= 254)
+//   - fullName: string (optional, <= 200)
+//   - phone: string (optional, <= 40)
+//   - isEmailVerified: bool (optional)
+//   - role: string (required, enum: ['owner', 'supplier', 'admin'], immutable for non-admins)
+//   - status: string (enum: ['active', 'pending', 'disabled'], immutable for non-admins)
+//   - workshopId: string | null (optional, <= 128)
+//   - supplierId: string | null (optional, <= 128)
+//   - activeSessionId: string | null (optional, <= 200)
+//   - createdAt, updatedAt: timestamp
+//
+// Collection: suppliers/{supplierId}
+//   - id: string (optional, <= 128)
+//   - ownerUid: string (optional; required == request.auth.uid on self-registration)
+//   - email: string (optional, <= 254)
+//   - name: string (required, 1..200)
+//   - phone: string (optional, <= 40)
+//   - whatsappPhones: list (optional, <= 10)
+//   - address: string (optional, <= 500)
+//   - region: string (optional, <= 200)
+//   - latitude: number | null (optional, -90..90)
+//   - longitude: number | null (optional, -180..180)
+//   - type: string (required, enum: ['comprehensive', 'aluminum', 'glass'])
+//   - status: string (required, enum: ['pending', 'active', 'suspended'])
+//   - createdAt, updatedAt: timestamp
+//
+// Collection: orders/{orderId}
+//   - workshopId: string (required, 1..128, immutable)
+//   - supplierId: string (required, 1..128)
+//   - status: string (required, enum: ['draft', 'sent', 'quoted', 'confirmed', 'preparing', 'completed', 'cancelled'])
+//   - orderType: string (optional, enum: ['aluminum', 'glass'])
+//   - orderNumber, batchGroupId, workshopName, workshopPhone, workshopLocation,
+//     supplierName, projectId, projectName, notes, pdfUrl: optional bounded strings
+//   - items: list (optional, <= 500)
+//   - statusHistory: list (optional, <= 100)
+//   - createdAt (immutable), updatedAt: timestamp
+//
+// Preserved collections: workshops (and subcollections), profileSystems,
+// calculationRules, systemConfigs, catalogItems, glassTypes, itemTypes,
+// suppliers subcollections (prices, history, stock, lots),
+// inventoryMovements, auditLogs.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Auth Helpers
+
+    // ===============================================================
+    // Auth & Role Helpers
+    // ===============================================================
+
     function isSignedIn() {
       return request.auth != null;
     }
-    
+
     function userToken() {
       return request.auth.token;
     }
-    
+
     function userDocExists() {
       return exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
@@ -18,56 +71,144 @@ service cloud.firestore {
     function userDoc() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
-    
+
     function role() {
       return ('role' in userToken() && userToken().role != null)
         ? userToken().role
-        : (userDocExists() ? userDoc().role : null);
+        : (userDocExists() && 'role' in userDoc() ? userDoc().role : null);
     }
-    
+
     function userWorkshopId() {
       return ('workshopId' in userToken() && userToken().workshopId != null)
         ? userToken().workshopId
-        : (userDocExists() ? userDoc().workshopId : null);
+        : (userDocExists() && 'workshopId' in userDoc() ? userDoc().workshopId : null);
     }
 
     function userSupplierId() {
       return ('supplierId' in userToken() && userToken().supplierId != null)
         ? userToken().supplierId
-        : (userDocExists() ? userDoc().supplierId : null);
+        : (userDocExists() && 'supplierId' in userDoc() ? userDoc().supplierId : null);
     }
-    
+
+    function userStatus() {
+      return ('status' in userToken() && userToken().status != null)
+        ? userToken().status
+        : (userDocExists() && 'status' in userDoc() ? userDoc().status : null);
+    }
+
+    // Checks both token claims and Firestore users/{uid}.status (Spark plan compatibility)
     function isActive() {
-      return isSignedIn() && (!('status' in userToken()) || userToken().status != 'disabled');
+      return isSignedIn() && userStatus() != 'disabled';
     }
-    
+
     function isAdmin() {
       return isActive() && role() == 'admin';
     }
-    
+
     function isOwnerOf(workshopId) {
       return isActive() && role() == 'owner' && (
         userWorkshopId() == workshopId ||
         get(/databases/$(database)/documents/workshops/$(workshopId)).data.ownerUid == request.auth.uid
       );
     }
-    
+
     function isSupplier(supplierId) {
       return isActive() && role() == 'supplier' && userSupplierId() == supplierId;
     }
 
-    // Users collection
+    // ===============================================================
+    // Validation Helpers & Domain Validators
+    // ===============================================================
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUser(data) {
+      return data.role in ['owner', 'supplier', 'admin'] &&
+        (!('status' in data) || data.status in ['active', 'pending', 'disabled']) &&
+        isValidOptionalString(data, 'uid', 128) &&
+        isValidOptionalString(data, 'email', 254) &&
+        isValidOptionalString(data, 'fullName', 200) &&
+        isValidOptionalString(data, 'phone', 40) &&
+        isValidOptionalString(data, 'workshopId', 128) &&
+        isValidOptionalString(data, 'supplierId', 128) &&
+        isValidOptionalString(data, 'activeSessionId', 200) &&
+        (!('isEmailVerified' in data) || data.isEmailVerified is bool);
+    }
+
+    function isValidSelfRegistration(data, uid) {
+      return isValidUser(data) &&
+        (!('uid' in data) || data.uid == uid) &&
+        (
+          (data.role == 'owner' && data.status == 'active') ||
+          (data.role == 'supplier' && data.status == 'pending')
+        );
+    }
+
+    function isValidSupplier(data) {
+      return data.name is string &&
+        data.name.size() > 0 &&
+        data.name.size() <= 200 &&
+        data.type in ['comprehensive', 'aluminum', 'glass'] &&
+        data.status in ['pending', 'active', 'suspended'] &&
+        isValidOptionalString(data, 'id', 128) &&
+        isValidOptionalString(data, 'ownerUid', 128) &&
+        isValidOptionalString(data, 'email', 254) &&
+        isValidOptionalString(data, 'phone', 40) &&
+        isValidOptionalString(data, 'address', 500) &&
+        isValidOptionalString(data, 'region', 200) &&
+        (!('whatsappPhones' in data) || (data.whatsappPhones is list && data.whatsappPhones.size() <= 10)) &&
+        (!('latitude' in data) || data.latitude == null || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || data.longitude == null || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180));
+    }
+
+    function isValidOrder(data) {
+      return data.workshopId is string &&
+        data.workshopId.size() > 0 &&
+        data.workshopId.size() <= 128 &&
+        data.supplierId is string &&
+        data.supplierId.size() > 0 &&
+        data.supplierId.size() <= 128 &&
+        data.status in ['draft', 'sent', 'quoted', 'confirmed', 'preparing', 'completed', 'cancelled'] &&
+        (!('orderType' in data) || data.orderType in ['aluminum', 'glass']) &&
+        isValidOptionalString(data, 'orderNumber', 64) &&
+        isValidOptionalString(data, 'batchGroupId', 128) &&
+        isValidOptionalString(data, 'workshopName', 200) &&
+        isValidOptionalString(data, 'workshopPhone', 40) &&
+        isValidOptionalString(data, 'workshopLocation', 500) &&
+        isValidOptionalString(data, 'supplierName', 200) &&
+        isValidOptionalString(data, 'projectId', 128) &&
+        isValidOptionalString(data, 'projectName', 200) &&
+        isValidOptionalString(data, 'notes', 2000) &&
+        isValidOptionalString(data, 'pdfUrl', 2000) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 500)) &&
+        (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 100));
+    }
+
+    // ===============================================================
+    // Users Collection
+    // ===============================================================
+
     match /users/{uid} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && (request.auth.uid == uid || isAdmin());
-      allow update: if isSignedIn() && (
-        isAdmin() || (
-          request.auth.uid == uid && (
-            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'status']) ||
-            (request.resource.data.role == resource.data.role && request.resource.data.status == resource.data.status)
-          )
-        )
+      allow create: if isSignedIn() && (
+        (isAdmin() && isValidUser(request.resource.data)) ||
+        (request.auth.uid == uid && isValidSelfRegistration(request.resource.data, uid))
       );
+      allow update: if isSignedIn() &&
+        isValidUser(request.resource.data) && (
+          isAdmin() || (
+            request.auth.uid == uid &&
+            (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid) &&
+            (
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'status']) ||
+              (request.resource.data.role == resource.data.role && request.resource.data.status == resource.data.status)
+            )
+          )
+        );
       allow delete: if isAdmin();
 
       match /notifications/{notificationId} {
@@ -80,7 +221,10 @@ service cloud.firestore {
       }
     }
 
+    // ===============================================================
     // Workshops and their subcollections
+    // ===============================================================
+
     match /workshops/{workshopId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && (
@@ -98,7 +242,10 @@ service cloud.firestore {
       }
     }
 
+    // ===============================================================
     // Profile Systems & Calculation Rules
+    // ===============================================================
+
     match /profileSystems/{systemId} {
       allow read: if isSignedIn();
       allow write: if isAdmin();
@@ -161,10 +308,22 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // ===============================================================
     // Suppliers & Supplier subcollections
+    // ===============================================================
+
     match /suppliers/{supplierId} {
       allow read: if isSignedIn();
-      allow write: if isSupplier(supplierId) || isAdmin();
+      allow create: if isValidSupplier(request.resource.data) && (
+        isAdmin() || (
+          isSignedIn() &&
+          request.resource.data.ownerUid == request.auth.uid &&
+          request.resource.data.status == 'pending' &&
+          request.resource.data.type in ['comprehensive', 'aluminum', 'glass']
+        )
+      );
+      allow update: if isAdmin() && isValidSupplier(request.resource.data);
+      allow delete: if isAdmin();
 
       match /prices/{priceId} {
         allow read: if isSignedIn();
@@ -188,7 +347,10 @@ service cloud.firestore {
       }
     }
 
-    // Orders
+    // ===============================================================
+    // Orders (Suppliers are strictly read-only)
+    // ===============================================================
+
     match /orders/{orderId} {
       allow read: if isSignedIn() && (
         isOwnerOf(resource.data.workshopId) ||
@@ -196,35 +358,17 @@ service cloud.firestore {
         isAdmin()
       );
       allow create: if isSignedIn() &&
+        isValidOrder(request.resource.data) &&
         (isOwnerOf(request.resource.data.workshopId) || isAdmin()) &&
         request.resource.data.status in ['draft', 'sent'];
-      allow update: if isSignedIn() && (
-        isAdmin() ||
-        (
-          isOwnerOf(resource.data.workshopId) &&
-          request.resource.data.workshopId == resource.data.workshopId &&
-          resource.data.status in ['draft', 'sent', 'quoted'] &&
-          request.resource.data.status in ['draft', 'sent', 'quoted', 'confirmed', 'cancelled']
-        ) ||
-        (
-          isSupplier(resource.data.supplierId) &&
-          request.resource.data.supplierId == resource.data.supplierId &&
-          request.resource.data.workshopId == resource.data.workshopId &&
-          resource.data.status in ['sent', 'quoted', 'confirmed', 'preparing'] &&
-          request.resource.data.status in ['sent', 'quoted', 'confirmed', 'preparing', 'completed', 'cancelled'] &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'items',
-            'totalAmount',
-            'supplierResponseNote',
-            'notes',
-            'status',
-            'statusHistory',
-            'confirmedBy',
-            'confirmedAt',
-            'updatedAt'
-          ])
-        )
-      );
+      allow update: if isSignedIn() &&
+        isValidOrder(request.resource.data) && (
+          isAdmin() || (
+            isOwnerOf(resource.data.workshopId) &&
+            request.resource.data.workshopId == resource.data.workshopId &&
+            (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+          )
+        );
       allow delete: if isAdmin() || (
         isSignedIn() &&
         isOwnerOf(resource.data.workshopId) &&
@@ -232,7 +376,10 @@ service cloud.firestore {
       );
     }
 
-    // Inventory Movements & Audit Logs are strictly server-side writes
+    // ===============================================================
+    // Inventory Movements & Audit Logs (server-side writes only)
+    // ===============================================================
+
     match /inventoryMovements/{movementId} {
       allow read: if isAdmin() || (isSignedIn() && isSupplier(resource.data.supplierId));
       allow write: if false;

@@ -343,6 +343,82 @@ class FirebaseAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> signUpSupplier(SupplierSignUpData data) async {
+    final online = await OfflineFirestoreHelper.checkConnectivityNow();
+    if (!online) {
+      throw FirebaseAuthException(
+        code: 'network-request-failed',
+        message:
+            'لا يوجد اتصال بالإنترنت حالياً. إنشاء حساب مورد جديد يتطلب اتصالاً بالإنترنت.',
+      );
+    }
+
+    lastSessionConflictMessage = null;
+
+    final cleanedWa = data.whatsappPhones
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toSet()
+        .toList();
+    final primaryPhone = cleanedWa.isNotEmpty ? cleanedWa.first : '';
+
+    // 1. Create auth user with email & password
+    final cred = await _auth.createUserWithEmailAndPassword(
+      email: data.email.trim(),
+      password: data.password,
+    );
+
+    final user = cred.user;
+    if (user == null) {
+      throw Exception('فشل إنشاء حساب المورد في نظام المصادقة');
+    }
+
+    final sessionId = _generateSessionId(user.uid);
+    _localSessionId = sessionId;
+
+    await user.updateDisplayName(data.companyName.trim());
+
+    // 2. Write users/{uid} (status: pending — goes straight to Admin approval without email verification)
+    final supplierRef = _firestore.collection('suppliers').doc();
+    final now = FieldValue.serverTimestamp();
+
+    await _firestore.collection('users').doc(user.uid).set({
+      'uid': user.uid,
+      'email': data.email.trim(),
+      'fullName': data.companyName.trim(),
+      'phone': primaryPhone,
+      'isEmailVerified': true,
+      'role': 'supplier',
+      'status': 'pending',
+      'workshopId': null,
+      'supplierId': supplierRef.id,
+      'activeSessionId': sessionId,
+      'createdAt': now,
+      'updatedAt': now,
+    });
+
+    // 3. Write suppliers/{supplierId} (status: pending until Admin approves)
+    await supplierRef.set({
+      'id': supplierRef.id,
+      'ownerUid': user.uid,
+      'email': data.email.trim(),
+      'name': data.companyName.trim(),
+      'phone': primaryPhone,
+      'whatsappPhones': cleanedWa,
+      'address': data.region.trim(),
+      'region': data.region.trim(),
+      'latitude': data.latitude,
+      'longitude': data.longitude,
+      'type': data.supplierType.name,
+      'status': 'pending',
+      'createdAt': now,
+      'updatedAt': now,
+    });
+
+    await user.getIdToken(true);
+  }
+
+  @override
   Future<void> signIn(SignInData data) async {
     final online = await OfflineFirestoreHelper.checkConnectivityNow();
     if (!online) {

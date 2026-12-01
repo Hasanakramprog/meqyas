@@ -72,8 +72,8 @@ class OrdersRepository {
     });
   }
 
-  /// Creates an order in `draft` or `sent` status.
-  Future<String> createOrder({
+  /// Creates a split order (`aluminum` or `glass`) in `sent` (or `draft`) status.
+  Future<OrderModel> createOrder({
     required String workshopId,
     required String workshopName,
     required String workshopPhone,
@@ -81,22 +81,29 @@ class OrdersRepository {
     required String supplierId,
     required String supplierName,
     required List<OrderLineItem> items,
+    OrderType orderType = OrderType.aluminum,
+    String batchGroupId = '',
     String projectId = '',
     String projectName = '',
     String notes = '',
+    String pdfUrl = '',
     OrderStatus initialStatus = OrderStatus.sent,
     String? actorUid,
   }) async {
     final docRef = _col.doc();
     final now = FieldValue.serverTimestamp();
-    final nowIso = DateTime.now().toIso8601String();
+    final nowDt = DateTime.now();
+    final nowIso = nowDt.toIso8601String();
     final shortCode = docRef.id.substring(0, 6).toUpperCase();
-    final orderNumber = 'PO-${DateTime.now().year}-$shortCode';
+    final prefix = orderType == OrderType.glass ? 'GL' : 'AL';
+    final orderNumber = '$prefix-${nowDt.year}-$shortCode';
     final idempotencyKey = 'idem_${docRef.id}';
 
     final order = OrderModel(
       id: docRef.id,
       orderNumber: orderNumber,
+      orderType: orderType,
+      batchGroupId: batchGroupId,
       workshopId: workshopId,
       workshopName: workshopName,
       workshopPhone: workshopPhone,
@@ -108,14 +115,17 @@ class OrdersRepository {
       status: initialStatus,
       items: items,
       notes: notes,
+      pdfUrl: pdfUrl,
       idempotencyKey: idempotencyKey,
+      createdAt: nowDt,
+      updatedAt: nowDt,
       statusHistory: [
         OrderStatusHistoryEntry(
           status: initialStatus.name,
           changedBy: actorUid ?? '',
           changedAt: nowIso,
           note: initialStatus == OrderStatus.sent
-              ? 'تم إرسال طلب التوريد والتسعير من الورشة إلى المورد'
+              ? 'تم إرسال ${orderType.arabicLabel} من الورشة إلى المورد'
               : 'تم حفظ الطلب كمسودة',
         ),
       ],
@@ -129,7 +139,18 @@ class OrdersRepository {
       }),
     );
 
-    return docRef.id;
+    return order;
+  }
+
+  /// Attaches the uploaded Firebase Storage PDF download URL to an order.
+  Future<void> updateOrderPdfUrl(String orderId, String pdfUrl) async {
+    if (orderId.isEmpty || pdfUrl.trim().isEmpty) return;
+    await OfflineFirestoreHelper.writeOfflineSafe(
+      _col.doc(orderId).update({
+        'pdfUrl': pdfUrl.trim(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }),
+    );
   }
 
   /// Updates a `draft` order or sends it (`draft` -> `sent`).

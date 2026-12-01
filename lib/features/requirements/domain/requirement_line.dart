@@ -16,6 +16,14 @@ class RequirementLine {
   final String note;
   final String source; // 'auto' | 'manual'
   final bool dismissed;
+  final String profileCode;
+  final String color;
+  final double barLengthCm;
+  final String glassType;
+  final double glassThicknessMm;
+  final double paneWidthCm;
+  final double paneHeightCm;
+  final int paneCount;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -34,6 +42,14 @@ class RequirementLine {
     this.note = '',
     this.source = 'auto',
     this.dismissed = false,
+    this.profileCode = '',
+    this.color = '',
+    this.barLengthCm = 0.0,
+    this.glassType = '',
+    this.glassThicknessMm = 0.0,
+    this.paneWidthCm = 0.0,
+    this.paneHeightCm = 0.0,
+    this.paneCount = 0,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -129,6 +145,14 @@ class RequirementLine {
       'note': note,
       'source': source,
       'dismissed': dismissed,
+      'profileCode': profileCode,
+      'color': color,
+      'barLengthCm': barLengthCm,
+      'glassType': glassType,
+      'glassThicknessMm': glassThicknessMm,
+      'paneWidthCm': paneWidthCm,
+      'paneHeightCm': paneHeightCm,
+      'paneCount': paneCount,
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
@@ -158,6 +182,14 @@ class RequirementLine {
       note: map['note'] as String? ?? '',
       source: map['source'] as String? ?? 'auto',
       dismissed: map['dismissed'] as bool? ?? false,
+      profileCode: map['profileCode'] as String? ?? '',
+      color: map['color'] as String? ?? '',
+      barLengthCm: (map['barLengthCm'] as num?)?.toDouble() ?? 0.0,
+      glassType: map['glassType'] as String? ?? '',
+      glassThicknessMm: (map['glassThicknessMm'] as num?)?.toDouble() ?? 0.0,
+      paneWidthCm: (map['paneWidthCm'] as num?)?.toDouble() ?? 0.0,
+      paneHeightCm: (map['paneHeightCm'] as num?)?.toDouble() ?? 0.0,
+      paneCount: (map['paneCount'] as num?)?.toInt() ?? 0,
       createdAt: _parseDate(map['createdAt']),
       updatedAt: _parseDate(map['updatedAt']),
     );
@@ -184,6 +216,14 @@ class RequirementLine {
     String? note,
     String? source,
     bool? dismissed,
+    String? profileCode,
+    String? color,
+    double? barLengthCm,
+    String? glassType,
+    double? glassThicknessMm,
+    double? paneWidthCm,
+    double? paneHeightCm,
+    int? paneCount,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -203,6 +243,14 @@ class RequirementLine {
       note: note ?? this.note,
       source: source ?? this.source,
       dismissed: dismissed ?? this.dismissed,
+      profileCode: profileCode ?? this.profileCode,
+      color: color ?? this.color,
+      barLengthCm: barLengthCm ?? this.barLengthCm,
+      glassType: glassType ?? this.glassType,
+      glassThicknessMm: glassThicknessMm ?? this.glassThicknessMm,
+      paneWidthCm: paneWidthCm ?? this.paneWidthCm,
+      paneHeightCm: paneHeightCm ?? this.paneHeightCm,
+      paneCount: paneCount ?? this.paneCount,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

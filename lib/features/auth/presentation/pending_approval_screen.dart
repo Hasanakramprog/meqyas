@@ -11,6 +11,8 @@ class PendingApprovalScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final currentUser = ref.watch(currentUserProvider).value;
+    final isSupplier = currentUser?.isSupplier ?? false;
 
     return Scaffold(
       appBar: AppBar(
@@ -57,7 +59,9 @@ class PendingApprovalScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'تم تسجيل ورشتك بنجاح. سيقوم مدير النظام بمراجعة بيانات الورشة وتفعيل الحساب قريباً.',
+                      isSupplier
+                          ? 'تم تسجيل حساب المورد بنجاح. حسابك معلّق حالياً حتى يوافق عليه الأدمن، وبعد الموافقة سيظهر حسابك تلقائياً في قائمة الموردين.'
+                          : 'تم تسجيل ورشتك بنجاح. سيقوم مدير النظام بمراجعة بيانات الورشة وتفعيل الحساب قريباً.',
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: isDark ? AppColors.slate300 : AppColors.slate600,
